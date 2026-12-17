@@ -1,0 +1,10 @@
+# Build output
+bin/
+obj/
+publish/
+
+# Visual Studio / debugger state
+.vs/
+*.user
+*.suo
+.netcoredbg_hist

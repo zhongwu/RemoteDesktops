@@ -1,0 +1,604 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Threading;
+using RemoteDesktops.Models;
+
+namespace RemoteDesktops.Controls;
+
+public partial class RdpSessionView : System.Windows.Controls.UserControl, ISessionView
+{
+    // RDP supports desktop sizes between 200 and 8192 pixels per side.
+    private const int MinDesktopSize = 200;
+    private const int MaxDesktopSize = 8192;
+
+    // Auto-hide bar: shown after the mouse rests at the top edge, hidden shortly after it leaves.
+    private const double BarHotZoneHeight = 6;
+    private const double BarHoverMargin = 12;
+    private static readonly TimeSpan BarShowDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan BarHideDelay = TimeSpan.FromMilliseconds(700);
+
+    private readonly DispatcherTimer _pollTimer;
+    private readonly DispatcherTimer _resizeTimer;
+    private readonly DispatcherTimer _barTimer;
+    private bool _barPinned = true;
+    private DateTime? _barHotSince;
+    private DateTime? _barLeftAt;
+    private int _appliedWidth;
+    private int _appliedHeight;
+    private uint _appliedScale = 100; // the session starts at 100% until told otherwise
+
+    private RdpAxHost? _rdp;
+    private string? _lastPassword;
+    private bool _connectPending;
+    private bool _attemptActive;
+    private bool _sawActivity;
+    private DateTime _attemptStartedUtc;
+    private bool _disposed;
+
+    public ConnectionItem Connection { get; }
+    public string SessionTitle => $"{Connection.Name} ({Connection.Endpoint})";
+    public bool IsConnected { get; private set; }
+
+    public event Action<string>? StatusChanged;
+    public event Action? ConnectionEstablished;
+    public event Action? FullscreenRequested;
+    public event Action? CloseRequested;
+
+    public RdpSessionView(ConnectionItem connection)
+    {
+        InitializeComponent();
+        Connection = connection;
+        TitleText.Text = Connection.Name;
+        TitleText.ToolTip = SessionTitle;
+        SetBarPinned(true);
+
+        _barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _barTimer.Tick += (_, _) => UpdateFloatingBar();
+
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _pollTimer.Tick += PollConnectionState;
+
+        // Window resizes are debounced so dragging a window edge doesn't flood the server.
+        _resizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _resizeTimer.Tick += (_, _) =>
+        {
+            _resizeTimer.Stop();
+            ApplyDesktopResize();
+        };
+
+        Loaded += OnLoaded;
+        RdpHost.SizeChanged += OnHostSizeChanged;
+    }
+
+    /// <summary>
+    /// The usable area for the remote desktop in physical screen pixels (even numbers). WPF sizes are in
+    /// device-independent units, but the RDP control draws in real pixels, so on a scaled display
+    /// (e.g. 150%) the WPF size must be multiplied by the DPI scale or the session only fills part of the window.
+    /// </summary>
+    private (int width, int height) GetDesktopSize()
+    {
+        double w = RdpHost.ActualWidth;
+        double h = RdpHost.ActualHeight;
+
+        // The WinForms host can report 0 before its child exists; fall back to this view's own area
+        // (minus the bar) rather than starting the session with an empty window.
+        if (w < 100 || h < 100)
+        {
+            w = ActualWidth;
+            h = ActualHeight - (DockedBar.IsVisible ? DockedBar.ActualHeight : 0);
+        }
+
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int width = (int)Math.Floor(w * dpi.DpiScaleX) & ~1;
+        int height = (int)Math.Floor(h * dpi.DpiScaleY) & ~1;
+        return (Math.Min(width, MaxDesktopSize), Math.Min(height, MaxDesktopSize));
+    }
+
+    /// <summary>
+    /// The remote session's display scaling, matched to the local monitor (e.g. 150%) so text on the remote
+    /// desktop is the same size as locally. RDP only accepts specific values.
+    /// </summary>
+    private uint GetDesktopScaleFactor()
+    {
+        double scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX * 100;
+        uint[] allowed = { 100, 125, 150, 175, 200, 250, 300, 400, 500 };
+        return allowed.OrderBy(a => Math.Abs(a - scale)).First();
+    }
+
+    private void OnHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_disposed) return;
+
+        if (IsConnected)
+        {
+            _resizeTimer.Stop();
+            _resizeTimer.Start();
+        }
+    }
+
+    /// <summary>
+    /// Asks the server to change the remote desktop resolution to match the window. If the server or
+    /// control doesn't support dynamic resolution, SmartSizing keeps the picture scaled to fit.
+    /// </summary>
+    private void ApplyDesktopResize()
+    {
+        if (_disposed || !IsConnected || _rdp?.Ocx == null) return;
+
+        var (w, h) = GetDesktopSize();
+        if (w < MinDesktopSize || h < MinDesktopSize) return;
+        uint scale = GetDesktopScaleFactor();
+        if (w == _appliedWidth && h == _appliedHeight && scale == _appliedScale) return;
+
+        try
+        {
+            dynamic ocx = _rdp.Ocx;
+            // width, height, physical width, physical height, orientation, desktop scale %, device scale %
+            ocx.UpdateSessionDisplaySettings((uint)w, (uint)h, (uint)w, (uint)h, 0u, scale, 100u);
+            _appliedWidth = w;
+            _appliedHeight = h;
+            _appliedScale = scale;
+        }
+        catch
+        {
+            // Not supported by this control/server: SmartSizing scales the existing desktop instead.
+        }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        // The ActiveX control needs a real window to live in, so the first connect waits for Loaded.
+        if (_connectPending)
+        {
+            _connectPending = false;
+            StartConnect(_lastPassword);
+        }
+    }
+
+    public void Connect(string? password)
+    {
+        if (_disposed) return;
+        _lastPassword = password;
+
+        if (!IsLoaded)
+        {
+            _connectPending = true;
+            SetStatus("Initializing...");
+            return;
+        }
+
+        StartConnect(password);
+    }
+
+    private void StartConnect(string? password)
+    {
+        HideOverlay();
+        RdpHost.UpdateLayout(); // make sure ActualWidth/ActualHeight are current
+
+        // Use the control's real size when it's laid out. If it isn't yet, fall back to a normal
+        // desktop size instead of waiting; the remote desktop is resized to the window once connected.
+        var (desktopWidth, desktopHeight) = GetDesktopSize();
+        if (desktopWidth < MinDesktopSize || desktopHeight < MinDesktopSize)
+        {
+            desktopWidth = 1280;
+            desktopHeight = 800;
+        }
+
+        SetStatus($"Connecting to {Connection.Endpoint}...");
+
+        try
+        {
+            if (!EnsureControl(out string? controlError))
+            {
+                ShowOverlay("Unable to embed RDP session",
+                    $"{controlError}\n\nYou can launch the external Windows mstsc.exe client instead.");
+                return;
+            }
+
+            dynamic ocx = _rdp!.Ocx!;
+
+            try
+            {
+                if ((int)ocx.Connected != 0)
+                    ocx.Disconnect();
+            }
+            catch { /* not connected yet */ }
+
+            ocx.Server = Connection.Host;
+            ocx.UserName = Connection.Username ?? string.Empty;
+            ocx.Domain = Connection.Domain ?? string.Empty;
+
+            try
+            {
+                ocx.DesktopWidth = desktopWidth;
+                ocx.DesktopHeight = desktopHeight;
+                _appliedWidth = desktopWidth;
+                _appliedHeight = desktopHeight;
+            }
+            catch
+            {
+                // fall back to the control's own size
+            }
+
+            ConfigureAdvancedSettings(ocx);
+
+            if (!string.IsNullOrEmpty(password))
+            {
+                if (_rdp.Ocx is IMsTscNonScriptable nonScriptable)
+                    nonScriptable.put_ClearTextPassword(password);
+            }
+
+            ocx.Connect();
+
+            IsConnected = false;
+            _sawActivity = false;
+            _attemptActive = true;
+            _attemptStartedUtc = DateTime.UtcNow;
+            _pollTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            _attemptActive = false;
+            _pollTimer.Stop();
+            IsConnected = false;
+            ShowOverlay("RDP connection failed",
+                $"{ex.Message}\n\nYou can retry or launch the external Windows mstsc.exe client.");
+        }
+    }
+
+    /// <summary>
+    /// Creates the ActiveX control, trying every available RDP client class until one that supports
+    /// password injection initializes correctly.
+    /// </summary>
+    private bool EnsureControl(out string? error)
+    {
+        error = null;
+        if (_rdp != null) return true;
+
+        string lastError = "No Remote Desktop ActiveX control is available on this computer.";
+
+        foreach (string clsid in RdpAxHost.GetCandidateClsids())
+        {
+            RdpAxHost? candidate = null;
+            try
+            {
+                candidate = new RdpAxHost(clsid) { Dock = System.Windows.Forms.DockStyle.Fill };
+                RdpHost.Child = candidate;
+                candidate.CreateControl();
+                _ = candidate.Handle; // force instantiation of the COM object
+
+                if (candidate.Ocx is IMsTscNonScriptable)
+                {
+                    _rdp = candidate;
+                    return true;
+                }
+
+                lastError = $"RDP class {clsid} does not support credential injection.";
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+            }
+
+            try { RdpHost.Child = null; } catch { }
+            try { candidate?.Dispose(); } catch { }
+        }
+
+        error = lastError;
+        return false;
+    }
+
+    private void ConfigureAdvancedSettings(dynamic ocx)
+    {
+        int port = Connection.Port > 0 ? Connection.Port : 3389;
+
+        // Each AdvancedSettingsN interface extends the previous one, so the newest available has everything.
+        dynamic? adv = null;
+        try { adv = ocx.AdvancedSettings9; } catch { }
+        if (adv is null) { try { adv = ocx.AdvancedSettings8; } catch { } }
+        if (adv is null) { try { adv = ocx.AdvancedSettings7; } catch { } }
+        if (adv is null) { try { adv = ocx.AdvancedSettings6; } catch { } }
+        if (adv is null) { try { adv = ocx.AdvancedSettings5; } catch { } }
+        if (adv is null) { try { adv = ocx.AdvancedSettings4; } catch { } }
+        if (adv is null) { try { adv = ocx.AdvancedSettings2; } catch { } }
+
+        if (adv is null)
+        {
+            if (port != 3389)
+                throw new InvalidOperationException("This RDP control cannot be configured to use a custom port.");
+            return;
+        }
+
+        try
+        {
+            adv.RDPPort = port;
+        }
+        catch (Exception ex) when (port != 3389)
+        {
+            throw new InvalidOperationException($"Could not set the RDP port: {ex.Message}", ex);
+        }
+        catch
+        {
+            // default port is already 3389
+        }
+
+        try { adv.SmartSizing = true; } catch { }
+        try { adv.EnableCredSspSupport = true; } catch { }
+        try { adv.AuthenticationLevel = 2; } catch { }
+    }
+
+    /// <summary>
+    /// The control's events aren't wired up (no generated interop), so the connection state is polled.
+    /// 0 = disconnected, 1 = connected, 2 = connecting.
+    /// </summary>
+    private void PollConnectionState(object? sender, EventArgs e)
+    {
+        if (!_attemptActive || _rdp?.Ocx == null) return;
+
+        int state;
+        try
+        {
+            dynamic ocx = _rdp.Ocx;
+            state = (int)ocx.Connected;
+        }
+        catch
+        {
+            return;
+        }
+
+        if (state == 1)
+        {
+            _sawActivity = true;
+            if (!IsConnected)
+            {
+                IsConnected = true;
+                SetStatus($"Connected to {Connection.Endpoint}");
+                ConnectionEstablished?.Invoke();
+
+                // The window may have changed size (e.g. fullscreen) while the session was starting.
+                ApplyDesktopResize();
+            }
+        }
+        else if (state == 2)
+        {
+            _sawActivity = true;
+        }
+        else // 0
+        {
+            bool graceExpired = (DateTime.UtcNow - _attemptStartedUtc) > TimeSpan.FromSeconds(5);
+            if (!_sawActivity && !graceExpired) return; // Connect() hasn't started yet
+
+            bool wasConnected = IsConnected;
+            _attemptActive = false;
+            IsConnected = false;
+            _pollTimer.Stop();
+
+            string detail = GetDisconnectDetail();
+            ShowOverlay(
+                wasConnected ? "RDP session ended" : "RDP connection failed",
+                (wasConnected
+                    ? "The remote session was closed or the connection was lost."
+                    : "Could not establish the RDP connection. Check the host, port, credentials and network.")
+                + detail);
+            SetStatus(wasConnected ? "Disconnected" : "Connection failed");
+        }
+    }
+
+    private string GetDisconnectDetail()
+    {
+        try
+        {
+            dynamic ocx = _rdp!.Ocx!;
+            int code = (int)ocx.ExtendedDisconnectReason;
+            if (code != 0)
+                return $"\n\n(Extended disconnect reason code: {code})";
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    public void Disconnect()
+    {
+        _pollTimer.Stop();
+        _attemptActive = false;
+        _connectPending = false;
+
+        try
+        {
+            if (_rdp?.Ocx != null)
+            {
+                dynamic ocx = _rdp.Ocx;
+                if ((int)ocx.Connected != 0)
+                    ocx.Disconnect();
+            }
+        }
+        catch { }
+
+        IsConnected = false;
+        SetStatus("Disconnected");
+    }
+
+    public void SendCtrlAltDel()
+    {
+        // The native control maps Ctrl+Alt+End to Ctrl+Alt+Del while it has keyboard focus.
+        _rdp?.Focus();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _pollTimer.Stop();
+        _resizeTimer.Stop();
+        _barTimer.Stop();
+        CloseFloatingBar();
+        Disconnect();
+
+        try { RdpHost.Child = null; } catch { }
+        try { _rdp?.Dispose(); } catch { }
+        _rdp = null;
+    }
+
+    // The WinForms ActiveX window always paints above WPF content ("airspace"), so it must be
+    // hidden whenever the WPF overlay needs to be visible.
+    private void ShowOverlay(string title, string message)
+    {
+        OverlayTitle.Text = title;
+        OverlayMessage.Text = message;
+        RdpHost.Visibility = Visibility.Collapsed;
+        OverlayPanel.Visibility = Visibility.Visible;
+        SetStatus(title);
+    }
+
+    private void HideOverlay()
+    {
+        OverlayPanel.Visibility = Visibility.Collapsed;
+        RdpHost.Visibility = Visibility.Visible;
+    }
+
+    private void SetStatus(string status)
+    {
+        StatusText.Text = status;
+        StatusChanged?.Invoke(status);
+    }
+
+    private void PinBar_Click(object sender, RoutedEventArgs e) => SetBarPinned(!_barPinned);
+
+    private void SetBarPinned(bool pinned)
+    {
+        _barPinned = pinned;
+        PinButton.Content = pinned ? "\uE840" : "\uE718";
+        PinButton.ToolTip = pinned
+            ? "Auto-hide the bar (move the mouse to the top edge to show it)"
+            : "Keep the bar visible";
+
+        if (pinned)
+        {
+            _barTimer?.Stop();
+            CloseFloatingBar();
+            FloatingBarBorder.Child = null;
+            DockedBar.Child = BarContent;
+            DockedBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DockedBar.Child = null;
+            DockedBar.Visibility = Visibility.Collapsed;
+            FloatingBarBorder.Child = BarContent;
+            _barHotSince = null;
+            // Shown briefly so it's clear where the bar went; it hides once the mouse isn't over it.
+            ShowFloatingBar();
+            _barTimer.Start();
+        }
+    }
+
+    private void ShowFloatingBar()
+    {
+        if (FloatingBar.IsOpen) return;
+
+        FloatingBarBorder.MaxWidth = Math.Max(0, SessionArea.ActualWidth);
+        FloatingBarBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = Math.Min(FloatingBarBorder.DesiredSize.Width, SessionArea.ActualWidth);
+        FloatingBar.HorizontalOffset = Math.Max(0, (SessionArea.ActualWidth - width) / 2);
+        FloatingBar.VerticalOffset = 0;
+        FloatingBar.IsOpen = true;
+        _barLeftAt = null;
+    }
+
+    private void CloseFloatingBar()
+    {
+        FloatingBar.IsOpen = false;
+        _barLeftAt = null;
+    }
+
+    /// <summary>
+    /// The RDP control swallows mouse events, so the cursor position is polled to decide when the
+    /// auto-hide bar should appear (mouse resting at the top edge) or disappear (mouse moved away).
+    /// </summary>
+    private void UpdateFloatingBar()
+    {
+        if (_disposed || _barPinned) return;
+
+        // Popups are topmost windows, so never leave one floating over other apps or hidden tabs.
+        var window = Window.GetWindow(this);
+        if (!IsVisible || window == null || !window.IsActive || window.WindowState == WindowState.Minimized)
+        {
+            CloseFloatingBar();
+            _barHotSince = null;
+            return;
+        }
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var screenPoint = new System.Windows.Point(cursor.X, cursor.Y);
+
+        System.Windows.Point p;
+        try { p = SessionArea.PointFromScreen(screenPoint); }
+        catch (InvalidOperationException) { return; }
+
+        bool inHotZone = p.X >= 0 && p.X <= SessionArea.ActualWidth && p.Y >= -1 && p.Y <= BarHotZoneHeight;
+
+        if (FloatingBar.IsOpen)
+        {
+            bool overBar = false;
+            try
+            {
+                var q = FloatingBarBorder.PointFromScreen(screenPoint);
+                overBar = q.X >= -BarHoverMargin && q.X <= FloatingBarBorder.ActualWidth + BarHoverMargin
+                       && q.Y >= -BarHoverMargin && q.Y <= FloatingBarBorder.ActualHeight + BarHoverMargin;
+            }
+            catch (InvalidOperationException) { }
+
+            if (overBar || inHotZone)
+            {
+                _barLeftAt = null;
+                return;
+            }
+
+            _barLeftAt ??= DateTime.UtcNow;
+            if (DateTime.UtcNow - _barLeftAt >= BarHideDelay)
+                CloseFloatingBar();
+            return;
+        }
+
+        if (!inHotZone)
+        {
+            _barHotSince = null;
+            return;
+        }
+
+        _barHotSince ??= DateTime.UtcNow;
+        if (DateTime.UtcNow - _barHotSince >= BarShowDelay)
+        {
+            _barHotSince = null;
+            ShowFloatingBar();
+        }
+    }
+
+    private void Reconnect_Click(object sender, RoutedEventArgs e) => Connect(_lastPassword);
+
+    private void Fullscreen_Click(object sender, RoutedEventArgs e) => FullscreenRequested?.Invoke();
+
+    private void Disconnect_Click(object sender, RoutedEventArgs e)
+    {
+        Disconnect();
+        CloseRequested?.Invoke();
+    }
+
+    private void LaunchExternal_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string target = Connection.Port == 3389 ? Connection.Host : $"{Connection.Host}:{Connection.Port}";
+
+            // ArgumentList quotes safely, so a host value can never inject extra mstsc switches.
+            var psi = new ProcessStartInfo("mstsc.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add("/v:" + target);
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Failed to launch mstsc.exe: {ex.Message}", "Error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+}
