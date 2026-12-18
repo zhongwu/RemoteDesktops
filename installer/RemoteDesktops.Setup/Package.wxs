@@ -1,0 +1,61 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="RemoteDesktops"
+           Manufacturer="RemoteDesktops"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="3E8A5F12-7C41-4D96-B2A8-5F1E9C07D3B6"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RemoteDesktops is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Install location: C:\Program Files\RemoteDesktops (user can change it in the wizard). -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RemoteDesktops" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="RemoteDesktops" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="RemoteDesktops" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="AppExecutable" />
+    </Feature>
+
+    <!-- Wizard: Welcome -> Install folder -> Ready -> Progress. The license page is skipped (no license file in repo). -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="99" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="99" />
+    </UI>
+  </Package>
+
+  <Fragment>
+    <!-- Everything from `dotnet publish`, except the app exe which is declared below with its shortcut.
+         Saved connections live in each user's %LocalAppData%\RemoteDesktops and are never touched by the installer. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StagingDir)\**">
+        <Exclude Files="$(var.StagingDir)\RemoteDesktops.exe" />
+        <Exclude Files="$(var.StagingDir)\**\*.pdb" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <!-- The app exe, with its Start Menu shortcut (All Users). -->
+    <Component Id="AppExecutable" Directory="INSTALLFOLDER" Bitness="always64">
+      <File Id="RemoteDesktopsExe" Source="$(var.StagingDir)\RemoteDesktops.exe" KeyPath="yes">
+        <Shortcut Id="AppStartMenuShortcut"
+                  Directory="ApplicationProgramsFolder"
+                  Name="RemoteDesktops"
+                  Description="RDP and VNC connection manager"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="yes" />
+      </File>
+      <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+    </Component>
+  </Fragment>
+</Wix>

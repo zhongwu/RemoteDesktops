@@ -1,0 +1,23 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+
+  <PropertyGroup>
+    <!-- Override with: dotnet build -p:ProductVersion=1.2.3 (or use installer\build-installer.ps1 -Version 1.2.3) -->
+    <ProductVersion Condition="'$(ProductVersion)' == ''">1.0.0</ProductVersion>
+    <!-- Folder containing the published app output (produced by build-installer.ps1). -->
+    <StagingDir Condition="'$(StagingDir)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\publish</StagingDir>
+
+    <OutputName>RemoteDesktops-$(ProductVersion)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- ICE60: noise about non-font files without a language; irrelevant for .NET assemblies. -->
+    <SuppressIces>ICE60</SuppressIces>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\installer\</OutputPath>
+    <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\obj\setup\</IntermediateOutputPath>
+
+    <DefineConstants>$(DefineConstants);ProductVersion=$(ProductVersion);StagingDir=$(StagingDir)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+  </ItemGroup>
+
+</Project>
