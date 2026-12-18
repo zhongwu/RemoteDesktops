@@ -17,6 +17,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     private string? _lastPassword;
     private byte _buttonMask;
     private bool _disposed;
+    private int _connectAttempt; // results from superseded attempts (Reconnect, Disconnect) are ignored
 
     public ConnectionItem Connection { get; }
     public string SessionTitle => $"{Connection.Name} ({Connection.Endpoint})";
@@ -42,6 +43,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     public async void Connect(string? password)
     {
         if (_disposed) return;
+        int attempt = ++_connectAttempt;
         _lastPassword = password;
         HideOverlay();
         SetStatus($"Connecting to {Connection.Endpoint}...");
@@ -56,13 +58,15 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         }
         catch (Exception ex)
         {
-            if (_disposed) return;
+            // A newer attempt tears down this one, which surfaces here as an error; don't report it.
+            if (_disposed || attempt != _connectAttempt) return;
             ShowOverlay("VNC Connection Failed", ex.Message);
         }
     }
 
     public void Disconnect()
     {
+        _connectAttempt++;
         ReleaseAllKeys();
         _buttonMask = 0;
         _client.Disconnect();
@@ -98,6 +102,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         Dispatcher.InvokeAsync(() =>
         {
             if (_disposed) return;
+            HideOverlay();
             _bitmap = new WriteableBitmap(Math.Max(1, width), Math.Max(1, height), 96, 96, PixelFormats.Bgr32, null);
             ScreenImage.Source = _bitmap;
             SetStatus($"Connected — {desktopName} ({width}×{height})");

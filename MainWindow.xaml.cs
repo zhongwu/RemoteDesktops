@@ -561,7 +561,26 @@ public partial class MainWindow : Window
         => DeleteConnection(GetConnectionFromContextMenu(sender));
 
     private void TableOrList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
-        => LaunchConnection(GetSelectedConnection());
+    {
+        // Only a double-click on a row counts: not on headers, scrollbars, empty space, or a row's own
+        // buttons (which already act on the first click).
+        if (e.OriginalSource is not DependencyObject source) return;
+        bool onRow = FindAncestor<DataGridRow>(source) != null || FindAncestor<ListBoxItem>(source) != null;
+        if (!onRow || FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(source) != null) return;
+
+        LaunchConnection(GetSelectedConnection());
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? element) where T : DependencyObject
+    {
+        while (element != null && element is not T)
+        {
+            element = element is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(element)
+                : LogicalTreeHelper.GetParent(element); // e.g. a Run inside a TextBlock
+        }
+        return element as T;
+    }
 
     private void SelectedConnectTab_Click(object sender, RoutedEventArgs e)
         => LaunchConnection(GetSelectedConnection(), false);

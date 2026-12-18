@@ -15,9 +15,10 @@ public class StorageService
         Converters = { new JsonStringEnumConverter() }
     };
 
-    public StorageService()
+    /// <param name="dataDirectory">Where to keep the data file; defaults to %LocalAppData%\RemoteDesktops.</param>
+    public StorageService(string? dataDirectory = null)
     {
-        string appDir = Path.Combine(
+        string appDir = dataDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "RemoteDesktops");
         Directory.CreateDirectory(appDir);
@@ -40,7 +41,15 @@ public class StorageService
         if (!File.Exists(_dataFilePath))
         {
             var initial = CreateDefaultStore();
-            Save(initial);
+            try
+            {
+                Save(initial);
+            }
+            catch (Exception ex)
+            {
+                LoadWarning = $"Your connections file could not be created ({ex.Message}).\n\n" +
+                              $"Changes may not be saved to:\n{_dataFilePath}";
+            }
             return initial;
         }
 
@@ -126,7 +135,8 @@ public class StorageService
     }
 
     /// <summary>
-    /// Repairs data that deserialized but would break the UI (nulls, parent cycles).
+    /// Repairs data that deserialized but would break the UI (nulls, duplicate ids, out-of-range values,
+    /// parent cycles).
     /// </summary>
     private static void Normalize(AppDataStore store)
     {
@@ -135,20 +145,38 @@ public class StorageService
         store.Folders.RemoveAll(f => f == null);
         store.Connections.RemoveAll(c => c == null);
 
+        if (!Enum.IsDefined(store.PreferredViewMode))
+            store.PreferredViewMode = ViewMode.Thumbnail;
+
+        // Folder ids are used as dictionary keys, so duplicates would crash the folder tree.
+        var folderIds = new HashSet<string>();
         foreach (var f in store.Folders)
         {
-            if (string.IsNullOrWhiteSpace(f.Id)) f.Id = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrWhiteSpace(f.Id) || !folderIds.Add(f.Id))
+            {
+                f.Id = Guid.NewGuid().ToString("N");
+                folderIds.Add(f.Id);
+            }
             f.Name ??= "Folder";
         }
 
+        var connectionIds = new HashSet<string>();
         foreach (var c in store.Connections)
         {
-            if (string.IsNullOrWhiteSpace(c.Id)) c.Id = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrWhiteSpace(c.Id) || !connectionIds.Add(c.Id))
+            {
+                c.Id = Guid.NewGuid().ToString("N");
+                connectionIds.Add(c.Id);
+            }
             c.Name ??= string.Empty;
             c.Host ??= string.Empty;
             c.Username ??= string.Empty;
             c.Domain ??= string.Empty;
             c.Notes ??= string.Empty;
+            if (!Enum.IsDefined(c.Protocol))
+                c.Protocol = ProtocolType.Rdp;
+            if (c.Port is <= 0 or > 65535)
+                c.Port = c.Protocol == ProtocolType.Vnc ? 5900 : 3389;
         }
 
         // Break folder parent cycles / dangling parents so every folder stays reachable.

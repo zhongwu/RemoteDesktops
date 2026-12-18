@@ -31,11 +31,18 @@ public partial class App : System.Windows.Application
             // logging must never throw
         }
 
+        // If the main window never finished loading there is nothing to keep alive; staying open would
+        // leave an invisible process running.
+        bool startupFailed = Current?.MainWindow is not { IsLoaded: true };
+
         System.Windows.MessageBox.Show(
-            $"An unexpected error occurred:\n\n{e.Exception.Message}" +
+            (startupFailed ? "RemoteDesktops could not start:\n\n" : "An unexpected error occurred:\n\n") +
+            e.Exception.Message +
             (logPath.Length > 0 ? $"\n\nDetails were written to:\n{logPath}" : string.Empty),
             "RemoteDesktops", MessageBoxButton.OK, MessageBoxImage.Error);
 
         e.Handled = true;
+        if (startupFailed)
+            Current?.Shutdown(1);
     }
 }

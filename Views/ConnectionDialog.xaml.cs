@@ -19,6 +19,7 @@ public partial class ConnectionDialog : Window
     public ConnectionDialog(ConnectionItem? existing, IEnumerable<FolderItem> folders, string? defaultFolderId = null)
     {
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
         _item = existing ?? new ConnectionItem { FolderId = defaultFolderId };
         Title = existing == null ? "New Remote Connection" : $"Edit — {existing.Name}";
 

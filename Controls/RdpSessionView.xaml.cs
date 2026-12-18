@@ -17,9 +17,18 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
     private static readonly TimeSpan BarShowDelay = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan BarHideDelay = TimeSpan.FromMilliseconds(700);
 
+    // The display-control channel isn't ready the instant the session connects, so resolution/scale
+    // updates are retried for a few seconds.
+    private const int MaxResizeRetries = 20;
+    private static readonly TimeSpan ReconnectCloseTimeout = TimeSpan.FromSeconds(10);
+
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _resizeTimer;
+    private readonly DispatcherTimer _reconnectTimer;
     private readonly DispatcherTimer _barTimer;
+    private int _resizeRetries;
+    private string? _reconnectPassword;
+    private DateTime _reconnectStartedUtc;
     private bool _barPinned = true;
     private DateTime? _barHotSince;
     private DateTime? _barLeftAt;
@@ -66,8 +75,19 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
             ApplyDesktopResize();
         };
 
+        _reconnectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _reconnectTimer.Tick += (_, _) => ContinueReconnect();
+
         Loaded += OnLoaded;
         RdpHost.SizeChanged += OnHostSizeChanged;
+        SessionArea.SizeChanged += (_, _) =>
+        {
+            if (FloatingBar.IsOpen) PositionFloatingBar();
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) CloseFloatingBar();
+        };
     }
 
     /// <summary>
@@ -129,20 +149,31 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         uint scale = GetDesktopScaleFactor();
         if (w == _appliedWidth && h == _appliedHeight && scale == _appliedScale) return;
 
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        uint physicalWidthMm = ToMillimeters(w, dpi.PixelsPerInchX);
+        uint physicalHeightMm = ToMillimeters(h, dpi.PixelsPerInchY);
+
         try
         {
             dynamic ocx = _rdp.Ocx;
-            // width, height, physical width, physical height, orientation, desktop scale %, device scale %
-            ocx.UpdateSessionDisplaySettings((uint)w, (uint)h, (uint)w, (uint)h, 0u, scale, 100u);
+            // width, height (pixels), physical width, height (mm), orientation, desktop scale %, device scale %
+            ocx.UpdateSessionDisplaySettings((uint)w, (uint)h, physicalWidthMm, physicalHeightMm, 0u, scale, 100u);
             _appliedWidth = w;
             _appliedHeight = h;
             _appliedScale = scale;
+            _resizeRetries = 0;
         }
         catch
         {
-            // Not supported by this control/server: SmartSizing scales the existing desktop instead.
+            // Usually the session isn't ready for display changes yet. If the server never supports
+            // them, SmartSizing keeps scaling the existing desktop to fit instead.
+            if (_resizeRetries++ < MaxResizeRetries)
+                _resizeTimer.Start();
         }
     }
+
+    private static uint ToMillimeters(int pixels, double pixelsPerInch)
+        => (uint)Math.Clamp(Math.Round(pixels / pixelsPerInch * 25.4), 10, 10000);
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -196,12 +227,26 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
             dynamic ocx = _rdp!.Ocx!;
 
-            try
+            // Connection settings can't be changed while the control is still connected, and
+            // Disconnect() completes asynchronously, so a reconnect waits for the old session to close.
+            if (IsControlConnected())
             {
-                if ((int)ocx.Connected != 0)
-                    ocx.Disconnect();
+                _attemptActive = false;
+                _pollTimer.Stop();
+                IsConnected = false;
+                try { ocx.Disconnect(); } catch { }
+
+                _reconnectPassword = password;
+                _reconnectStartedUtc = DateTime.UtcNow;
+                SetStatus("Closing the previous session...");
+                _reconnectTimer.Start();
+                return;
             }
-            catch { /* not connected yet */ }
+
+            // A new session always starts at 100% scaling; the window's scale is applied once connected.
+            _appliedScale = 100;
+            _resizeRetries = 0;
+            _resizeTimer.Stop();
 
             ocx.Server = Connection.Host;
             ocx.UserName = Connection.Username ?? string.Empty;
@@ -396,9 +441,43 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         return string.Empty;
     }
 
+    private bool IsControlConnected()
+    {
+        try
+        {
+            dynamic ocx = _rdp!.Ocx!;
+            return (int)ocx.Connected != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ContinueReconnect()
+    {
+        if (_disposed)
+        {
+            _reconnectTimer.Stop();
+            return;
+        }
+
+        bool closed = !IsControlConnected();
+        if (!closed && DateTime.UtcNow - _reconnectStartedUtc < ReconnectCloseTimeout) return;
+
+        _reconnectTimer.Stop();
+        if (closed)
+            StartConnect(_reconnectPassword);
+        else
+            ShowOverlay("RDP reconnect failed",
+                "The previous session did not close. Close this tab and connect again.");
+    }
+
     public void Disconnect()
     {
         _pollTimer.Stop();
+        _reconnectTimer.Stop();
+        _resizeTimer.Stop();
         _attemptActive = false;
         _connectPending = false;
 
@@ -430,6 +509,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
         _pollTimer.Stop();
         _resizeTimer.Stop();
+        _reconnectTimer.Stop();
         _barTimer.Stop();
         CloseFloatingBar();
         Disconnect();
@@ -496,13 +576,19 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
     {
         if (FloatingBar.IsOpen) return;
 
+        PositionFloatingBar();
+        FloatingBar.IsOpen = true;
+        _barLeftAt = null;
+    }
+
+    /// <summary>Centers the floating bar along the top edge of the session area.</summary>
+    private void PositionFloatingBar()
+    {
         FloatingBarBorder.MaxWidth = Math.Max(0, SessionArea.ActualWidth);
         FloatingBarBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         double width = Math.Min(FloatingBarBorder.DesiredSize.Width, SessionArea.ActualWidth);
         FloatingBar.HorizontalOffset = Math.Max(0, (SessionArea.ActualWidth - width) / 2);
         FloatingBar.VerticalOffset = 0;
-        FloatingBar.IsOpen = true;
-        _barLeftAt = null;
     }
 
     private void CloseFloatingBar()

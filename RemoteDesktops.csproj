@@ -9,6 +9,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RemoteDesktops</AssemblyName>
     <RootNamespace>RemoteDesktops</RootNamespace>
+    <!-- The test project lives inside this folder; keep its sources and build output out of the app. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
 </Project>

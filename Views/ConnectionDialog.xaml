@@ -8,10 +8,12 @@
         Background="{StaticResource BgPanel}">
     <Grid Margin="20">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
+        <!-- The window sizes to its content, so this only scrolls when the screen is too short to fit it. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
                 <TextBlock Text="Remote Name" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <TextBox x:Name="NameBox" Style="{StaticResource DarkTextBox}" Margin="0,0,0,12"/>
@@ -89,6 +91,7 @@
                          TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top"
                          VerticalScrollBarVisibility="Auto"/>
             </StackPanel>
+        </ScrollViewer>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button Content="Cancel" Style="{StaticResource DarkButton}" Width="86" Margin="0,0,8,0" IsCancel="True"/>
