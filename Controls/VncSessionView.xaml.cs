@@ -24,6 +24,8 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     private readonly DispatcherTimer _barTimer;
     private WriteableBitmap? _bitmap;
     private IDisposable? _clipboardSubscription;
+    private SshTunnel? _tunnel;
+    private CancellationTokenSource? _tunnelCts;
     private string? _lastSyncedClipboardText;
     private string? _lastPassword;
     private byte _buttonMask;
@@ -74,15 +76,33 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         int attempt = ++_connectAttempt;
         _lastPassword = password;
         HideOverlay();
-        SetStatus($"Connecting to {Connection.Endpoint}...");
+        CloseTunnel();
+
+        string targetHost = Connection.Host;
+        int targetPort = Connection.Port > 0 ? Connection.Port : 5900;
 
         try
         {
-            await _client.ConnectAsync(
-                Connection.Host,
-                Connection.Port > 0 ? Connection.Port : 5900,
-                password,
-                Connection.Username);
+            if (Connection.UseSshTunnel)
+            {
+                SetStatus($"Opening SSH tunnel via {Connection.SshHost}:{Connection.SshPort}...");
+                var cts = new CancellationTokenSource();
+                _tunnelCts = cts;
+
+                SshTunnel tunnel = await SshTunnel.StartAsync(Connection, targetHost, targetPort, cts.Token);
+                if (_disposed || attempt != _connectAttempt)
+                {
+                    tunnel.Dispose();
+                    return;
+                }
+
+                _tunnel = tunnel;
+                targetHost = "127.0.0.1";
+                targetPort = tunnel.LocalPort;
+            }
+
+            SetStatus($"Connecting to {Connection.Endpoint}...");
+            await _client.ConnectAsync(targetHost, targetPort, password, Connection.Username);
         }
         catch (OperationCanceledException)
         {
@@ -92,6 +112,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         {
             // A newer attempt tears down this one, which surfaces here as an error; don't report it.
             if (_disposed || attempt != _connectAttempt) return;
+            CloseTunnel();
             ShowOverlay("VNC Connection Failed", ex.Message);
         }
     }
@@ -99,10 +120,21 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     public void Disconnect()
     {
         _connectAttempt++;
+        CloseTunnel();
         ReleaseAllKeys();
         _buttonMask = 0;
         _client.Disconnect();
         SetStatus("Disconnected");
+    }
+
+    private void CloseTunnel()
+    {
+        try { _tunnelCts?.Cancel(); } catch { }
+        try { _tunnelCts?.Dispose(); } catch { }
+        _tunnelCts = null;
+
+        try { _tunnel?.Dispose(); } catch { }
+        _tunnel = null;
     }
 
     public void SendCtrlAltDel()
@@ -133,6 +165,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
 
         _clipboardSubscription?.Dispose();
         _clipboardSubscription = null;
+        CloseTunnel();
 
         _client.Connected -= OnVncConnected;
         _client.FramebufferUpdated -= OnFramebufferUpdated;
@@ -233,6 +266,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     {
         _clipboardSubscription?.Dispose();
         _clipboardSubscription = null;
+        CloseTunnel();
     }
 
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)

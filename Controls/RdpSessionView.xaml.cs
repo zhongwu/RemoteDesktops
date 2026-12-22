@@ -39,6 +39,10 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
     private RdpAxHost? _rdp;
     private string? _lastPassword;
+    private string? _gatewayPassword;
+    private SshTunnel? _tunnel;
+    private CancellationTokenSource? _tunnelCts;
+    private int _connectAttempt;
     private bool _connectPending;
     private bool _attemptActive;
     private bool _sawActivity;
@@ -186,6 +190,8 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         }
     }
 
+    public void SetGatewayPassword(string? password) => _gatewayPassword = password;
+
     public void Connect(string? password)
     {
         if (_disposed) return;
@@ -203,9 +209,73 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
     private void StartConnect(string? password)
     {
+        int attempt = ++_connectAttempt;
         HideOverlay();
         RdpHost.UpdateLayout(); // make sure ActualWidth/ActualHeight are current
 
+        if (_rdp?.Ocx != null && IsControlConnected())
+        {
+            _attemptActive = false;
+            _pollTimer.Stop();
+            IsConnected = false;
+            try
+            {
+                dynamic activeOcx = _rdp.Ocx;
+                activeOcx.Disconnect();
+            }
+            catch { }
+
+            _reconnectPassword = password;
+            _reconnectStartedUtc = DateTime.UtcNow;
+            SetStatus("Closing the previous session...");
+            _reconnectTimer.Start();
+            return;
+        }
+
+        CloseTunnel();
+
+        if (Connection.UseSshTunnel)
+        {
+            ConnectViaTunnelAsync(password, attempt);
+            return;
+        }
+
+        int port = Connection.Port > 0 ? Connection.Port : 3389;
+        StartRdpControlConnect(password, Connection.Host, port);
+    }
+
+    private async void ConnectViaTunnelAsync(string? password, int attempt)
+    {
+        SetStatus($"Opening SSH tunnel via {Connection.SshHost}:{Connection.SshPort}...");
+        var cts = new CancellationTokenSource();
+        _tunnelCts = cts;
+
+        try
+        {
+            int remotePort = Connection.Port > 0 ? Connection.Port : 3389;
+            SshTunnel tunnel = await SshTunnel.StartAsync(Connection, Connection.Host, remotePort, cts.Token);
+            if (_disposed || attempt != _connectAttempt)
+            {
+                tunnel.Dispose();
+                return;
+            }
+
+            _tunnel = tunnel;
+            StartRdpControlConnect(password, "127.0.0.1", tunnel.LocalPort);
+        }
+        catch (OperationCanceledException)
+        {
+            // superseded or disconnected
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || attempt != _connectAttempt) return;
+            ShowOverlay("SSH tunnel failed", ex.Message);
+        }
+    }
+
+    private void StartRdpControlConnect(string? password, string serverHost, int serverPort)
+    {
         // Use the control's real size when it's laid out. If it isn't yet, fall back to a normal
         // desktop size instead of waiting; the remote desktop is resized to the window once connected.
         var (desktopWidth, desktopHeight) = GetDesktopSize();
@@ -221,6 +291,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         {
             if (!EnsureControl(out string? controlError))
             {
+                CloseTunnel();
                 ShowOverlay("Unable to embed RDP session",
                     $"{controlError}\n\nYou can launch the external Windows mstsc.exe client instead.");
                 return;
@@ -228,28 +299,12 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
             dynamic ocx = _rdp!.Ocx!;
 
-            // Connection settings can't be changed while the control is still connected, and
-            // Disconnect() completes asynchronously, so a reconnect waits for the old session to close.
-            if (IsControlConnected())
-            {
-                _attemptActive = false;
-                _pollTimer.Stop();
-                IsConnected = false;
-                try { ocx.Disconnect(); } catch { }
-
-                _reconnectPassword = password;
-                _reconnectStartedUtc = DateTime.UtcNow;
-                SetStatus("Closing the previous session...");
-                _reconnectTimer.Start();
-                return;
-            }
-
             // A new session always starts at 100% scaling; the window's scale is applied once connected.
             _appliedScale = 100;
             _resizeRetries = 0;
             _resizeTimer.Stop();
 
-            ocx.Server = Connection.Host;
+            ocx.Server = serverHost;
             ocx.UserName = Connection.Username ?? string.Empty;
             ocx.Domain = Connection.Domain ?? string.Empty;
 
@@ -265,7 +320,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
                 // fall back to the control's own size
             }
 
-            ConfigureAdvancedSettings(ocx);
+            ConfigureAdvancedSettings(ocx, serverPort);
 
             if (!string.IsNullOrEmpty(password))
             {
@@ -286,6 +341,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
             _attemptActive = false;
             _pollTimer.Stop();
             IsConnected = false;
+            CloseTunnel();
             ShowOverlay("RDP connection failed",
                 $"{ex.Message}\n\nYou can retry or launch the external Windows mstsc.exe client.");
         }
@@ -333,10 +389,8 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         return false;
     }
 
-    private void ConfigureAdvancedSettings(dynamic ocx)
+    private void ConfigureAdvancedSettings(dynamic ocx, int port)
     {
-        int port = Connection.Port > 0 ? Connection.Port : 3389;
-
         // Each AdvancedSettingsN interface extends the previous one, so the newest available has everything.
         dynamic? adv = null;
         try { adv = ocx.AdvancedSettings9; } catch { }
@@ -382,6 +436,44 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         {
             // 0 = play on this computer, 2 = do not play
             try { secured.AudioRedirectionMode = Connection.RedirectAudio ? 0 : 2; } catch { }
+        }
+
+        ConfigureGateway(ocx);
+    }
+
+    private void ConfigureGateway(dynamic ocx)
+    {
+        dynamic? ts = null;
+        try { ts = ocx.TransportSettings2; } catch { }
+        if (ts is null) { try { ts = ocx.TransportSettings; } catch { } }
+
+        if (Connection.UseRdGateway && !string.IsNullOrWhiteSpace(Connection.GatewayHost))
+        {
+            if (ts is null)
+                throw new InvalidOperationException("This RDP control does not support RD Gateway.");
+
+            ts.GatewayProfileUsageMethod = 1u;
+            ts.GatewayUsageMethod = Connection.GatewayBypassLocal ? 2u : 1u;
+            ts.GatewayHostname = Connection.GatewayHost.Trim();
+            ts.GatewayCredsSource = 4u;
+            ts.GatewayCredSharing = Connection.GatewayShareCredentials ? 1u : 0u;
+
+            if (!Connection.GatewayShareCredentials)
+            {
+                ts.GatewayUsername = Connection.GatewayUsername ?? string.Empty;
+                ts.GatewayDomain = Connection.GatewayDomain ?? string.Empty;
+                if (!string.IsNullOrEmpty(_gatewayPassword))
+                    ts.GatewayPassword = _gatewayPassword;
+            }
+        }
+        else if (ts is not null)
+        {
+            try
+            {
+                ts.GatewayProfileUsageMethod = 1u;
+                ts.GatewayUsageMethod = 0u;
+            }
+            catch { }
         }
     }
 
@@ -490,6 +582,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
     public void Disconnect()
     {
+        _connectAttempt++;
         _pollTimer.Stop();
         _reconnectTimer.Stop();
         _resizeTimer.Stop();
@@ -507,8 +600,19 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         }
         catch { }
 
+        CloseTunnel();
         IsConnected = false;
         SetStatus("Disconnected");
+    }
+
+    private void CloseTunnel()
+    {
+        try { _tunnelCts?.Cancel(); } catch { }
+        try { _tunnelCts?.Dispose(); } catch { }
+        _tunnelCts = null;
+
+        try { _tunnel?.Dispose(); } catch { }
+        _tunnel = null;
     }
 
     public void SendCtrlAltDel()
@@ -689,7 +793,9 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
     {
         try
         {
-            string target = Connection.Port == 3389 ? Connection.Host : $"{Connection.Host}:{Connection.Port}";
+            string target = _tunnel is { IsRunning: true }
+                ? $"127.0.0.1:{_tunnel.LocalPort}"
+                : Connection.Port == 3389 ? Connection.Host : $"{Connection.Host}:{Connection.Port}";
 
             // ArgumentList quotes safely, so a host value can never inject extra mstsc switches.
             var psi = new ProcessStartInfo("mstsc.exe") { UseShellExecute = false };

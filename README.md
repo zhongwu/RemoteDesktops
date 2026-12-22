@@ -18,10 +18,15 @@ A dark-themed Windows WPF desktop application (`net10.0-windows`) for organizing
 - **Embedded Native RDP** (`Controls/RdpSessionView.xaml.cs`, `Controls/RdpAxHost.cs`, `Services/RdpDisconnectReasons.cs`)
   - Hosts the native Windows Remote Desktop ActiveX control (`MsTscAx`) without requiring generated interop assemblies.
   - Per-connection resource sharing toggles for **clipboard** (default on), **host drives** (default off), **local printers** (default off), and **remote audio playback** (default on).
+  - **RD Gateway** support (`TransportSettings2`) with local-address bypass and shared or separate DPAPI-encrypted gateway credentials.
   - Dynamic desktop resolution and High-DPI display scaling (`UpdateSessionDisplaySettings`) matched to the local monitor, with `SmartSizing` fallback.
   - CredSSP support, custom RDP port configuration, human-readable disconnect reason messages, and clean reconnect handling (waits for the previous session to close).
   - Compact session bar that can be pinned or set to auto-hide as a floating top-edge bar (hover at the top edge to reveal).
   - One-click fallback to launch the connection in the external Windows `mstsc.exe` client.
+
+- **SSH Tunneling** (`Services/SshTunnel.cs`)
+  - Optional local port forwarding through an SSH jump host for both **RDP** and **VNC** sessions using Windows' built-in OpenSSH client (`ssh.exe`).
+  - Supports `ssh-agent`, default keys, `~/.ssh/config`, and an optional explicit private key file, with automatic tunnel teardown on disconnect or close.
 
 - **Built-in Pure-C# VNC Client** (`Services/VncClient.cs`, `Services/VncEncodingDecoder.cs`, `Services/ClipboardMonitor.cs`, `Controls/VncSessionView.xaml.cs`)
   - Implements RFB **3.3 / 3.7 / 3.8** supporting `None`, **VNC Authentication** (DES challenge-response), and **VeNCrypt 0.2 TLS** (`X509None`, `X509Vnc`, `X509Plain`, `TLSNone`, `TLSVnc`, `TLSPlain`, `Plain`).
@@ -117,6 +122,7 @@ RemoteDesktops/
 │   ├── ClipboardMonitor.cs       # Reference-counted Win32 clipboard listener per HWND
 │   ├── EncryptionService.cs      # Windows DPAPI encryption/decryption (crypt32.dll)
 │   ├── RdpDisconnectReasons.cs   # Human-readable RDP extended disconnect reason mapping
+│   ├── SshTunnel.cs              # OpenSSH (ssh.exe) local port-forwarding tunnel manager
 │   ├── StorageService.cs         # Atomic JSON persistence, backups, corruption recovery, normalization
 │   ├── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client with VeNCrypt TLS
 │   └── VncEncodingDecoder.cs     # Persistent Zlib inflater and Zlib/ZRLE rectangle decoders

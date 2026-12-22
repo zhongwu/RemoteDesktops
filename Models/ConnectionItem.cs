@@ -21,6 +21,18 @@ public class ConnectionItem : INotifyPropertyChanged
     private bool _redirectDrives;
     private bool _redirectPrinters;
     private bool _redirectAudio = true;
+    private bool _useRdGateway;
+    private string _gatewayHost = string.Empty;
+    private bool _gatewayBypassLocal = true;
+    private bool _gatewayShareCredentials = true;
+    private string _gatewayUsername = string.Empty;
+    private string _gatewayDomain = string.Empty;
+    private string? _gatewayEncryptedPassword;
+    private bool _useSshTunnel;
+    private string _sshHost = string.Empty;
+    private int _sshPort = 22;
+    private string _sshUsername = string.Empty;
+    private string _sshPrivateKeyPath = string.Empty;
     private DateTime? _lastConnectedAt;
     private string _folderDisplayName = "Root";
 
@@ -157,6 +169,81 @@ public class ConnectionItem : INotifyPropertyChanged
     {
         get => _redirectAudio;
         set { if (_redirectAudio != value) { _redirectAudio = value; OnPropertyChanged(); } }
+    }
+
+    public bool UseRdGateway
+    {
+        get => _useRdGateway;
+        set { if (_useRdGateway != value) { _useRdGateway = value; OnPropertyChanged(); } }
+    }
+
+    public string GatewayHost
+    {
+        get => _gatewayHost;
+        set { if (_gatewayHost != value) { _gatewayHost = value; OnPropertyChanged(); } }
+    }
+
+    public bool GatewayBypassLocal
+    {
+        get => _gatewayBypassLocal;
+        set { if (_gatewayBypassLocal != value) { _gatewayBypassLocal = value; OnPropertyChanged(); } }
+    }
+
+    public bool GatewayShareCredentials
+    {
+        get => _gatewayShareCredentials;
+        set { if (_gatewayShareCredentials != value) { _gatewayShareCredentials = value; OnPropertyChanged(); } }
+    }
+
+    public string GatewayUsername
+    {
+        get => _gatewayUsername;
+        set { if (_gatewayUsername != value) { _gatewayUsername = value; OnPropertyChanged(); } }
+    }
+
+    public string GatewayDomain
+    {
+        get => _gatewayDomain;
+        set { if (_gatewayDomain != value) { _gatewayDomain = value; OnPropertyChanged(); } }
+    }
+
+    /// <summary>
+    /// Base64-encoded Windows DPAPI-protected RD Gateway password (CurrentUser scope).
+    /// </summary>
+    public string? GatewayEncryptedPassword
+    {
+        get => _gatewayEncryptedPassword;
+        set { if (_gatewayEncryptedPassword != value) { _gatewayEncryptedPassword = value; OnPropertyChanged(); } }
+    }
+
+    public bool UseSshTunnel
+    {
+        get => _useSshTunnel;
+        set { if (_useSshTunnel != value) { _useSshTunnel = value; OnPropertyChanged(); } }
+    }
+
+    public string SshHost
+    {
+        get => _sshHost;
+        set { if (_sshHost != value) { _sshHost = value; OnPropertyChanged(); } }
+    }
+
+    public int SshPort
+    {
+        get => _sshPort;
+        set { if (_sshPort != value) { _sshPort = value; OnPropertyChanged(); } }
+    }
+
+    public string SshUsername
+    {
+        get => _sshUsername;
+        set { if (_sshUsername != value) { _sshUsername = value; OnPropertyChanged(); } }
+    }
+
+    public string SshPrivateKeyPath
+    {
+        get => _sshPrivateKeyPath;
+        set { if (_sshPrivateKeyPath != value) { _sshPrivateKeyPath = value; OnPropertyChanged(); } }
     }
 
     public DateTime? LastConnectedAt

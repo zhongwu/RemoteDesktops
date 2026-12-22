@@ -13,4 +13,8 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;installer/**;artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="RemoteDesktops.Tests" />
+  </ItemGroup>
+
 </Project>

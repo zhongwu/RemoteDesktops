@@ -349,9 +349,40 @@ public partial class MainWindow : Window
             password = pwdDlg.Password;
         }
 
+        string? gatewayPassword = null;
+        if (item.Protocol == ProtocolType.Rdp && item.UseRdGateway && !item.GatewayShareCredentials)
+        {
+            bool needsGatewayPrompt = true;
+            if (!string.IsNullOrEmpty(item.GatewayEncryptedPassword))
+            {
+                if (EncryptionService.TryDecrypt(item.GatewayEncryptedPassword, out string savedGwPassword))
+                {
+                    gatewayPassword = savedGwPassword;
+                    needsGatewayPrompt = false;
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show(this,
+                        $"The saved RD Gateway password for '{item.Name}' cannot be decrypted. It may have been saved by a different " +
+                        "Windows user or on another computer.\n\nPlease enter the gateway password now; edit the connection to save it again.",
+                        "Saved gateway password unavailable", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+
+            if (needsGatewayPrompt)
+            {
+                var gwPwdDlg = new PasswordPromptDialog($"{item.Name} — RD Gateway", item.GatewayHost) { Owner = this };
+                if (gwPwdDlg.ShowDialog() != true) return;
+                gatewayPassword = gwPwdDlg.Password;
+            }
+        }
+
         ISessionView view = item.Protocol == ProtocolType.Rdp
             ? new RdpSessionView(item)
             : new VncSessionView(item);
+
+        if (view is RdpSessionView rdpView)
+            rdpView.SetGatewayPassword(gatewayPassword);
 
         // The "last connected" time is only recorded once the session is really established.
         view.ConnectionEstablished += () =>

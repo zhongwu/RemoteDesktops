@@ -107,6 +107,84 @@
                     </StackPanel>
                 </StackPanel>
 
+                <StackPanel x:Name="RdGatewaySection" Margin="0,0,0,12">
+                    <CheckBox x:Name="UseRdGatewayCheck"
+                              Content="Connect via RD Gateway (RDP)"
+                              Foreground="{StaticResource TextPrimary}"
+                              Checked="UseRdGatewayCheck_Changed"
+                              Unchecked="UseRdGatewayCheck_Changed"/>
+                    <StackPanel x:Name="RdGatewayPanel" Margin="20,6,0,0">
+                        <TextBlock Text="Gateway Server (host or host:port)" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="GatewayHostBox" Style="{StaticResource DarkTextBox}" Margin="0,0,0,8"/>
+
+                        <CheckBox x:Name="GatewayBypassLocalCheck"
+                                  Content="Bypass RD Gateway for local addresses"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  Margin="0,0,0,6"/>
+
+                        <CheckBox x:Name="GatewayShareCredsCheck"
+                                  Content="Use my RDP credentials for the gateway"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  Checked="GatewayShareCredsCheck_Changed"
+                                  Unchecked="GatewayShareCredsCheck_Changed"/>
+
+                        <StackPanel x:Name="GatewayCredsPanel" Margin="0,8,0,0">
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Gateway Username" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="GatewayUsernameBox" Style="{StaticResource DarkTextBox}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Gateway Domain" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="GatewayDomainBox" Style="{StaticResource DarkTextBox}"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="Gateway Password (leave blank to prompt)" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                            <PasswordBox x:Name="GatewayPasswordInput" Style="{StaticResource DarkPasswordBox}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,12">
+                    <CheckBox x:Name="UseSshTunnelCheck"
+                              Content="Tunnel through SSH jump host (uses ssh.exe / ssh-agent)"
+                              Foreground="{StaticResource TextPrimary}"
+                              Checked="UseSshTunnelCheck_Changed"
+                              Unchecked="UseSshTunnelCheck_Changed"/>
+                    <StackPanel x:Name="SshTunnelPanel" Margin="20,6,0,0">
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="3*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="SSH Host" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="SshHostBox" Style="{StaticResource DarkTextBox}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="SSH Port" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="SshPortBox" Style="{StaticResource DarkTextBox}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="SSH Username (optional)" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                        <TextBox x:Name="SshUsernameBox" Style="{StaticResource DarkTextBox}" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="SSH Private Key (optional — uses ssh-agent / default keys if blank)" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource DarkButton}"
+                                    Margin="8,0,0,0" Padding="10,4" Click="BrowseSshKey_Click"/>
+                            <TextBox x:Name="SshPrivateKeyBox" Style="{StaticResource DarkTextBox}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </StackPanel>
+
                 <TextBlock Text="Notes" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <TextBox x:Name="NotesBox" Style="{StaticResource DarkTextBox}" Height="64"
                          TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top"

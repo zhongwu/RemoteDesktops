@@ -173,10 +173,18 @@ public class StorageService
             c.Username ??= string.Empty;
             c.Domain ??= string.Empty;
             c.Notes ??= string.Empty;
+            c.GatewayHost ??= string.Empty;
+            c.GatewayUsername ??= string.Empty;
+            c.GatewayDomain ??= string.Empty;
+            c.SshHost ??= string.Empty;
+            c.SshUsername ??= string.Empty;
+            c.SshPrivateKeyPath ??= string.Empty;
             if (!Enum.IsDefined(c.Protocol))
                 c.Protocol = ProtocolType.Rdp;
             if (c.Port is <= 0 or > 65535)
                 c.Port = c.Protocol == ProtocolType.Vnc ? 5900 : 3389;
+            if (c.SshPort is <= 0 or > 65535)
+                c.SshPort = 22;
         }
 
         // Break folder parent cycles / dangling parents so every folder stays reachable.

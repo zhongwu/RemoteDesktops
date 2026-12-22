@@ -165,4 +165,70 @@ public sealed class StorageServiceTests : IDisposable
         Assert.False(loaded.RedirectPrinters);
         Assert.True(loaded.RedirectAudio);
     }
+
+    [Fact]
+    public void Gateway_and_ssh_tunnel_settings_round_trip()
+    {
+        var storage = new StorageService(_dir);
+        storage.Save(new AppDataStore
+        {
+            Connections =
+            {
+                new ConnectionItem
+                {
+                    Name = "Corp",
+                    UseRdGateway = true,
+                    GatewayHost = "gw.example.com",
+                    GatewayBypassLocal = false,
+                    GatewayShareCredentials = false,
+                    GatewayUsername = "gwuser",
+                    GatewayDomain = "CORP",
+                    GatewayEncryptedPassword = "encpw",
+                    UseSshTunnel = true,
+                    SshHost = "bastion.example.com",
+                    SshPort = 2222,
+                    SshUsername = "jump",
+                    SshPrivateKeyPath = @"C:\keys\id_ed25519"
+                }
+            }
+        });
+
+        var loaded = Assert.Single(new StorageService(_dir).Load().Connections);
+
+        Assert.True(loaded.UseRdGateway);
+        Assert.Equal("gw.example.com", loaded.GatewayHost);
+        Assert.False(loaded.GatewayBypassLocal);
+        Assert.False(loaded.GatewayShareCredentials);
+        Assert.Equal("gwuser", loaded.GatewayUsername);
+        Assert.Equal("CORP", loaded.GatewayDomain);
+        Assert.Equal("encpw", loaded.GatewayEncryptedPassword);
+        Assert.True(loaded.UseSshTunnel);
+        Assert.Equal("bastion.example.com", loaded.SshHost);
+        Assert.Equal(2222, loaded.SshPort);
+        Assert.Equal("jump", loaded.SshUsername);
+        Assert.Equal(@"C:\keys\id_ed25519", loaded.SshPrivateKeyPath);
+    }
+
+    [Fact]
+    public void Legacy_json_gets_default_gateway_and_ssh_tunnel_settings_and_repairs_invalid_ssh_port()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(DataFile, """
+        {
+          "Connections": [
+            { "Id": "old2", "Name": "Legacy2", "Protocol": "Rdp", "Host": "10.0.0.2", "Port": 3389, "SshPort": 0, "GatewayHost": null, "SshHost": null }
+          ]
+        }
+        """);
+
+        var loaded = Assert.Single(new StorageService(_dir).Load().Connections);
+
+        Assert.False(loaded.UseRdGateway);
+        Assert.Equal(string.Empty, loaded.GatewayHost);
+        Assert.True(loaded.GatewayBypassLocal);
+        Assert.True(loaded.GatewayShareCredentials);
+        Assert.False(loaded.UseSshTunnel);
+        Assert.Equal(string.Empty, loaded.SshHost);
+        Assert.Equal(22, loaded.SshPort);
+    }
 }

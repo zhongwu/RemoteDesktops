@@ -11,6 +11,7 @@ public partial class ConnectionDialog : Window
     private readonly List<FolderOption> _folderOptions = new();
     private bool _initializing = true;
     private bool _decryptFailed;
+    private bool _gatewayDecryptFailed;
 
     public ConnectionItem Result => _item;
 
@@ -61,10 +62,33 @@ public partial class ConnectionDialog : Window
         DrivesCheck.IsChecked = _item.RedirectDrives;
         PrintersCheck.IsChecked = _item.RedirectPrinters;
         AudioCheck.IsChecked = _item.RedirectAudio;
+
+        UseRdGatewayCheck.IsChecked = _item.UseRdGateway;
+        GatewayHostBox.Text = _item.GatewayHost;
+        GatewayBypassLocalCheck.IsChecked = _item.GatewayBypassLocal;
+        GatewayShareCredsCheck.IsChecked = _item.GatewayShareCredentials;
+        GatewayUsernameBox.Text = _item.GatewayUsername;
+        GatewayDomainBox.Text = _item.GatewayDomain;
+        if (_item.UseRdGateway && !_item.GatewayShareCredentials && !string.IsNullOrEmpty(_item.GatewayEncryptedPassword))
+        {
+            if (EncryptionService.TryDecrypt(_item.GatewayEncryptedPassword, out string savedGwPassword))
+                GatewayPasswordInput.Password = savedGwPassword;
+            else
+                _gatewayDecryptFailed = true;
+        }
+
+        UseSshTunnelCheck.IsChecked = _item.UseSshTunnel;
+        SshHostBox.Text = _item.SshHost;
+        SshPortBox.Text = (_item.SshPort > 0 ? _item.SshPort : 22).ToString();
+        SshUsernameBox.Text = _item.SshUsername;
+        SshPrivateKeyBox.Text = _item.SshPrivateKeyPath;
+
         NotesBox.Text = _item.Notes;
 
         UpdatePasswordPanelVisibility();
         UpdateProtocolSpecificVisibility();
+        UpdateGatewayVisibility();
+        UpdateSshTunnelVisibility();
         _initializing = false;
     }
 
@@ -79,7 +103,44 @@ public partial class ConnectionDialog : Window
 
     private void UpdateProtocolSpecificVisibility()
     {
-        RdpRedirectionPanel.Visibility = ProtocolCombo.SelectedIndex == 1 ? Visibility.Collapsed : Visibility.Visible;
+        bool isVnc = ProtocolCombo.SelectedIndex == 1;
+        RdpRedirectionPanel.Visibility = isVnc ? Visibility.Collapsed : Visibility.Visible;
+        RdGatewaySection.Visibility = isVnc ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UseRdGatewayCheck_Changed(object sender, RoutedEventArgs e) => UpdateGatewayVisibility();
+    private void GatewayShareCredsCheck_Changed(object sender, RoutedEventArgs e) => UpdateGatewayVisibility();
+    private void UseSshTunnelCheck_Changed(object sender, RoutedEventArgs e) => UpdateSshTunnelVisibility();
+
+    private void UpdateGatewayVisibility()
+    {
+        bool useGateway = UseRdGatewayCheck.IsChecked == true;
+        RdGatewayPanel.Visibility = useGateway ? Visibility.Visible : Visibility.Collapsed;
+        GatewayCredsPanel.Visibility = useGateway && GatewayShareCredsCheck.IsChecked != true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void UpdateSshTunnelVisibility()
+    {
+        SshTunnelPanel.Visibility = UseSshTunnelCheck.IsChecked == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void BrowseSshKey_Click(object sender, RoutedEventArgs e)
+    {
+        string sshDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
+
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select SSH Private Key",
+            Filter = "All files (*.*)|*.*",
+            InitialDirectory = System.IO.Directory.Exists(sshDir) ? sshDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        };
+        if (dlg.ShowDialog(this) == true)
+            SshPrivateKeyBox.Text = dlg.FileName;
     }
 
     private void SavePasswordCheck_Changed(object sender, RoutedEventArgs e) => UpdatePasswordPanelVisibility();
@@ -114,8 +175,57 @@ public partial class ConnectionDialog : Window
             return;
         }
 
+        bool isVnc = ProtocolCombo.SelectedIndex == 1;
+        bool useGateway = !isVnc && UseRdGatewayCheck.IsChecked == true;
+        string gatewayHost = GatewayHostBox.Text.Trim();
+        if (useGateway)
+        {
+            if (string.IsNullOrWhiteSpace(gatewayHost))
+            {
+                System.Windows.MessageBox.Show("Please enter an RD Gateway server.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (gatewayHost.Any(char.IsWhiteSpace) || gatewayHost.StartsWith('-') || gatewayHost.StartsWith('/'))
+            {
+                System.Windows.MessageBox.Show("The RD Gateway server can't contain spaces or start with '-' or '/'.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        bool useSsh = UseSshTunnelCheck.IsChecked == true;
+        string sshHost = SshHostBox.Text.Trim();
+        string sshUser = SshUsernameBox.Text.Trim();
+        int sshPort = 22;
+        if (useSsh)
+        {
+            if (string.IsNullOrWhiteSpace(sshHost))
+            {
+                System.Windows.MessageBox.Show("Please enter an SSH host.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (sshHost.Any(char.IsWhiteSpace) || sshHost.StartsWith('-') || sshHost.StartsWith('/'))
+            {
+                System.Windows.MessageBox.Show("The SSH host can't contain spaces or start with '-' or '/'.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!int.TryParse(SshPortBox.Text.Trim(), out sshPort) || sshPort <= 0 || sshPort > 65535)
+            {
+                System.Windows.MessageBox.Show("Please enter a valid SSH port (1–65535).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!string.IsNullOrEmpty(sshUser) && (sshUser.Any(char.IsWhiteSpace) || sshUser.StartsWith('-')))
+            {
+                System.Windows.MessageBox.Show("The SSH username can't contain spaces or start with '-'.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+        else if (int.TryParse(SshPortBox.Text.Trim(), out int parsedSshPort) && parsedSshPort is > 0 and <= 65535)
+        {
+            sshPort = parsedSshPort;
+        }
+
         _item.Name = name;
-        _item.Protocol = ProtocolCombo.SelectedIndex == 1 ? ProtocolType.Vnc : ProtocolType.Rdp;
+        _item.Protocol = isVnc ? ProtocolType.Vnc : ProtocolType.Rdp;
         _item.Host = host;
         _item.Port = port;
         _item.Username = UsernameBox.Text.Trim();
@@ -126,6 +236,27 @@ public partial class ConnectionDialog : Window
         _item.RedirectDrives = DrivesCheck.IsChecked == true;
         _item.RedirectPrinters = PrintersCheck.IsChecked == true;
         _item.RedirectAudio = AudioCheck.IsChecked == true;
+
+        _item.UseRdGateway = useGateway;
+        _item.GatewayHost = gatewayHost;
+        _item.GatewayBypassLocal = GatewayBypassLocalCheck.IsChecked == true;
+        bool shareGatewayCreds = GatewayShareCredsCheck.IsChecked == true;
+        _item.GatewayShareCredentials = shareGatewayCreds;
+        _item.GatewayUsername = GatewayUsernameBox.Text.Trim();
+        _item.GatewayDomain = GatewayDomainBox.Text.Trim();
+        if (!useGateway || shareGatewayCreds)
+            _item.GatewayEncryptedPassword = null;
+        else if (!string.IsNullOrEmpty(GatewayPasswordInput.Password))
+            _item.GatewayEncryptedPassword = EncryptionService.Encrypt(GatewayPasswordInput.Password);
+        else if (!_gatewayDecryptFailed)
+            _item.GatewayEncryptedPassword = null;
+
+        _item.UseSshTunnel = useSsh;
+        _item.SshHost = sshHost;
+        _item.SshPort = sshPort;
+        _item.SshUsername = sshUser;
+        _item.SshPrivateKeyPath = SshPrivateKeyBox.Text.Trim();
+
         _item.Notes = NotesBox.Text.Trim();
 
         bool savePwd = SavePasswordCheck.IsChecked == true;
