@@ -15,15 +15,17 @@ A dark-themed Windows WPF desktop application (`net10.0-windows`) for organizing
   - Open sessions in a tab or in borderless fullscreen (`F11` or per-connection **Open fullscreen** preference).
   - Records each connection's last connected timestamp only once the session is established.
 
-- **Embedded Native RDP** (`Controls/RdpSessionView.xaml.cs`, `Controls/RdpAxHost.cs`)
+- **Embedded Native RDP** (`Controls/RdpSessionView.xaml.cs`, `Controls/RdpAxHost.cs`, `Services/RdpDisconnectReasons.cs`)
   - Hosts the native Windows Remote Desktop ActiveX control (`MsTscAx`) without requiring generated interop assemblies.
+  - Per-connection resource sharing toggles for **clipboard** (default on), **host drives** (default off), **local printers** (default off), and **remote audio playback** (default on).
   - Dynamic desktop resolution and High-DPI display scaling (`UpdateSessionDisplaySettings`) matched to the local monitor, with `SmartSizing` fallback.
-  - CredSSP support, custom RDP port configuration, and clean reconnect handling (waits for the previous session to close).
+  - CredSSP support, custom RDP port configuration, human-readable disconnect reason messages, and clean reconnect handling (waits for the previous session to close).
   - Compact session bar that can be pinned or set to auto-hide as a floating top-edge bar (hover at the top edge to reveal).
   - One-click fallback to launch the connection in the external Windows `mstsc.exe` client.
 
-- **Built-in Pure-C# VNC Client** (`Services/VncClient.cs`, `Controls/VncSessionView.xaml.cs`)
+- **Built-in Pure-C# VNC Client** (`Services/VncClient.cs`, `Services/ClipboardMonitor.cs`, `Controls/VncSessionView.xaml.cs`)
   - Implements RFB **3.3 / 3.7 / 3.8** supporting `None` and **VNC Authentication** (DES challenge-response).
+  - Bidirectional Latin-1 text clipboard sync (`ServerCutText` / `ClientCutText`) controlled by the per-connection **Share clipboard** option.
   - Supports **Raw** and **CopyRect** encodings, pointer and scroll-wheel forwarding, keyboard-layout-aware character and special-key mapping, and a **Ctrl+Alt+Del** toolbar button.
   - Isolated per-attempt sessions and an ordered outgoing writer prevent stale reconnects from affecting active sessions.
 
@@ -111,7 +113,9 @@ RemoteDesktops/
 │   ├── FolderItem.cs             # Hierarchical folder model
 │   └── ProtocolType.cs           # ProtocolType and ViewMode enums
 ├── Services/
+│   ├── ClipboardMonitor.cs       # Reference-counted Win32 clipboard listener per HWND
 │   ├── EncryptionService.cs      # Windows DPAPI encryption/decryption (crypt32.dll)
+│   ├── RdpDisconnectReasons.cs   # Human-readable RDP extended disconnect reason mapping
 │   ├── StorageService.cs         # Atomic JSON persistence, backups, corruption recovery, normalization
 │   └── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client
 ├── Views/

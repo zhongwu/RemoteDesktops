@@ -118,4 +118,51 @@ public sealed class StorageServiceTests : IDisposable
         Assert.Equal((ProtocolType.Rdp, 3389), (one.Protocol, one.Port));
         Assert.Equal((ProtocolType.Vnc, 5900), (two.Protocol, two.Port));
     }
+
+    [Fact]
+    public void Resource_sharing_flags_round_trip()
+    {
+        var storage = new StorageService(_dir);
+        storage.Save(new AppDataStore
+        {
+            Connections =
+            {
+                new ConnectionItem
+                {
+                    Name = "Shared",
+                    RedirectClipboard = false,
+                    RedirectDrives = true,
+                    RedirectPrinters = true,
+                    RedirectAudio = false
+                }
+            }
+        });
+
+        var loaded = Assert.Single(new StorageService(_dir).Load().Connections);
+
+        Assert.False(loaded.RedirectClipboard);
+        Assert.True(loaded.RedirectDrives);
+        Assert.True(loaded.RedirectPrinters);
+        Assert.False(loaded.RedirectAudio);
+    }
+
+    [Fact]
+    public void Legacy_connection_json_gets_default_resource_sharing_flags()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(DataFile, """
+        {
+          "Connections": [
+            { "Id": "old1", "Name": "Legacy", "Protocol": "Rdp", "Host": "10.0.0.1", "Port": 3389 }
+          ]
+        }
+        """);
+
+        var loaded = Assert.Single(new StorageService(_dir).Load().Connections);
+
+        Assert.True(loaded.RedirectClipboard);
+        Assert.False(loaded.RedirectDrives);
+        Assert.False(loaded.RedirectPrinters);
+        Assert.True(loaded.RedirectAudio);
+    }
 }

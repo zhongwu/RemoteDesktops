@@ -14,6 +14,8 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     private readonly VncClient _client = new();
     private readonly Dictionary<Key, uint> _downKeys = new();
     private WriteableBitmap? _bitmap;
+    private IDisposable? _clipboardSubscription;
+    private string? _lastSyncedClipboardText;
     private string? _lastPassword;
     private byte _buttonMask;
     private bool _disposed;
@@ -37,7 +39,13 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         _client.Connected += OnVncConnected;
         _client.FramebufferUpdated += OnFramebufferUpdated;
         _client.CopyRectReceived += OnCopyRectReceived;
+        _client.ServerClipboardReceived += OnServerClipboardReceived;
         _client.Disconnected += OnVncDisconnected;
+
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
+        GotKeyboardFocus += OnGotKeyboardFocus;
     }
 
     public async void Connect(string? password)
@@ -88,9 +96,18 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         if (_disposed) return;
         _disposed = true;
 
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        IsVisibleChanged -= OnIsVisibleChanged;
+        GotKeyboardFocus -= OnGotKeyboardFocus;
+
+        _clipboardSubscription?.Dispose();
+        _clipboardSubscription = null;
+
         _client.Connected -= OnVncConnected;
         _client.FramebufferUpdated -= OnFramebufferUpdated;
         _client.CopyRectReceived -= OnCopyRectReceived;
+        _client.ServerClipboardReceived -= OnServerClipboardReceived;
         _client.Disconnected -= OnVncDisconnected;
         _client.Dispose();
     }
@@ -107,6 +124,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
             ScreenImage.Source = _bitmap;
             SetStatus($"Connected — {desktopName} ({width}×{height})");
             Focus();
+            SyncLocalClipboardToServer();
             ConnectionEstablished?.Invoke();
         });
     }
@@ -151,6 +169,78 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
             ShowOverlay("VNC Disconnected", reason);
         });
     }
+
+    private void OnServerClipboardReceived(string text)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed || !Connection.RedirectClipboard || !_client.IsConnected) return;
+
+            string normalized = NormalizeLineEndings(text);
+            _lastSyncedClipboardText = normalized;
+            string windowsText = normalized.Replace("\n", "\r\n");
+
+            try
+            {
+                System.Windows.Clipboard.SetText(windowsText);
+            }
+            catch
+            {
+                // Clipboard may be temporarily locked by another process.
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- clipboard
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (Connection.RedirectClipboard && _clipboardSubscription == null)
+            _clipboardSubscription = ClipboardMonitor.Subscribe(this, OnLocalClipboardChanged);
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _clipboardSubscription?.Dispose();
+        _clipboardSubscription = null;
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible)
+            SyncLocalClipboardToServer();
+    }
+
+    private void OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        => SyncLocalClipboardToServer();
+
+    private void OnLocalClipboardChanged() => SyncLocalClipboardToServer();
+
+    private void SyncLocalClipboardToServer()
+    {
+        if (_disposed || !Connection.RedirectClipboard || !_client.IsConnected || !IsVisible) return;
+
+        try
+        {
+            if (!System.Windows.Clipboard.ContainsText()) return;
+
+            string localText = System.Windows.Clipboard.GetText();
+            if (string.IsNullOrEmpty(localText)) return;
+
+            string normalized = NormalizeLineEndings(localText);
+            if (string.Equals(normalized, _lastSyncedClipboardText, StringComparison.Ordinal)) return;
+
+            _lastSyncedClipboardText = normalized;
+            _client.SendClipboardText(normalized);
+        }
+        catch
+        {
+            // Clipboard may be temporarily locked by another process.
+        }
+    }
+
+    private static string NormalizeLineEndings(string text)
+        => text.Replace("\r\n", "\n").Replace('\r', '\n');
 
     // ---------------------------------------------------------------- UI helpers
 

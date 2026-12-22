@@ -19,6 +19,7 @@ public sealed class VncClient : IDisposable
 {
     private const int MaxServerNameLength = 1 << 20;          // 1 MB
     private const long MaxFramebufferBytes = 1L << 30;        // 1 GB
+    public const int MaxClipboardBytes = 1 << 20;             // 1 MB
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
 
     private sealed class Session
@@ -44,6 +45,7 @@ public sealed class VncClient : IDisposable
     public event Action<int, int, string>? Connected;
     public event Action<int, int, int, int, byte[]>? FramebufferUpdated; // x, y, w, h, bgra32
     public event Action<int, int, int, int, int, int>? CopyRectReceived;  // srcX, srcY, dstX, dstY, w, h
+    public event Action<string>? ServerClipboardReceived;
     public event Action<string>? Disconnected; // only raised for unexpected disconnects
 
     public async Task ConnectAsync(string host, int port, string? password, CancellationToken ct = default)
@@ -234,6 +236,23 @@ public sealed class VncClient : IDisposable
         Enqueue(s, msg);
     }
 
+    public void SendClipboardText(string text)
+    {
+        var s = _session;
+        if (s is not { Ready: true } || string.IsNullOrEmpty(text)) return;
+
+        // RFC 6143 §7.5.6: ISO 8859-1 (Latin-1) with LF line endings.
+        string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        byte[] payload = Encoding.Latin1.GetBytes(normalized);
+        if (payload.Length == 0 || payload.Length > MaxClipboardBytes) return;
+
+        byte[] msg = new byte[8 + payload.Length];
+        msg[0] = 6; // ClientCutText
+        BinaryPrimitives.WriteUInt32BigEndian(msg.AsSpan(4, 4), (uint)payload.Length);
+        payload.CopyTo(msg, 8);
+        Enqueue(s, msg);
+    }
+
     private static byte[] BuildUpdateRequest(bool incremental, int x, int y, int width, int height)
     {
         byte[] msg = new byte[10];
@@ -333,7 +352,16 @@ public sealed class VncClient : IDisposable
                     {
                         byte[] hdr = await ReadExactAsync(stream, 7, ct).ConfigureAwait(false);
                         uint len = BinaryPrimitives.ReadUInt32BigEndian(hdr.AsSpan(3, 4));
-                        await SkipAsync(stream, len, ct).ConfigureAwait(false);
+                        if (len == 0) break;
+                        if (len > MaxClipboardBytes)
+                        {
+                            await SkipAsync(stream, len, ct).ConfigureAwait(false);
+                            break;
+                        }
+
+                        byte[] textBytes = await ReadExactAsync(stream, (int)len, ct).ConfigureAwait(false);
+                        string text = Encoding.Latin1.GetString(textBytes);
+                        ServerClipboardReceived?.Invoke(text);
                         break;
                     }
                     default:

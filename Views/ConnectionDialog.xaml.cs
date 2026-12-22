@@ -57,9 +57,14 @@ public partial class ConnectionDialog : Window
         }
 
         FullscreenCheck.IsChecked = _item.OpenFullscreen;
+        ClipboardCheck.IsChecked = _item.RedirectClipboard;
+        DrivesCheck.IsChecked = _item.RedirectDrives;
+        PrintersCheck.IsChecked = _item.RedirectPrinters;
+        AudioCheck.IsChecked = _item.RedirectAudio;
         NotesBox.Text = _item.Notes;
 
         UpdatePasswordPanelVisibility();
+        UpdateProtocolSpecificVisibility();
         _initializing = false;
     }
 
@@ -69,6 +74,12 @@ public partial class ConnectionDialog : Window
         bool isVnc = ProtocolCombo.SelectedIndex == 1;
         if (PortBox.Text is "3389" or "5900" or "")
             PortBox.Text = isVnc ? "5900" : "3389";
+        UpdateProtocolSpecificVisibility();
+    }
+
+    private void UpdateProtocolSpecificVisibility()
+    {
+        RdpRedirectionPanel.Visibility = ProtocolCombo.SelectedIndex == 1 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SavePasswordCheck_Changed(object sender, RoutedEventArgs e) => UpdatePasswordPanelVisibility();
@@ -111,6 +122,10 @@ public partial class ConnectionDialog : Window
         _item.Domain = DomainBox.Text.Trim();
         _item.FolderId = (FolderCombo.SelectedItem as FolderOption)?.Id;
         _item.OpenFullscreen = FullscreenCheck.IsChecked == true;
+        _item.RedirectClipboard = ClipboardCheck.IsChecked == true;
+        _item.RedirectDrives = DrivesCheck.IsChecked == true;
+        _item.RedirectPrinters = PrintersCheck.IsChecked == true;
+        _item.RedirectAudio = AudioCheck.IsChecked == true;
         _item.Notes = NotesBox.Text.Trim();
 
         bool savePwd = SavePasswordCheck.IsChecked == true;

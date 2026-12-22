@@ -17,6 +17,10 @@ public class ConnectionItem : INotifyPropertyChanged
     private string? _folderId;
     private string _notes = string.Empty;
     private bool _openFullscreen;
+    private bool _redirectClipboard = true;
+    private bool _redirectDrives;
+    private bool _redirectPrinters;
+    private bool _redirectAudio = true;
     private DateTime? _lastConnectedAt;
     private string _folderDisplayName = "Root";
 
@@ -129,6 +133,30 @@ public class ConnectionItem : INotifyPropertyChanged
     {
         get => _openFullscreen;
         set { if (_openFullscreen != value) { _openFullscreen = value; OnPropertyChanged(); } }
+    }
+
+    public bool RedirectClipboard
+    {
+        get => _redirectClipboard;
+        set { if (_redirectClipboard != value) { _redirectClipboard = value; OnPropertyChanged(); } }
+    }
+
+    public bool RedirectDrives
+    {
+        get => _redirectDrives;
+        set { if (_redirectDrives != value) { _redirectDrives = value; OnPropertyChanged(); } }
+    }
+
+    public bool RedirectPrinters
+    {
+        get => _redirectPrinters;
+        set { if (_redirectPrinters != value) { _redirectPrinters = value; OnPropertyChanged(); } }
+    }
+
+    public bool RedirectAudio
+    {
+        get => _redirectAudio;
+        set { if (_redirectAudio != value) { _redirectAudio = value; OnPropertyChanged(); } }
     }
 
     public DateTime? LastConnectedAt

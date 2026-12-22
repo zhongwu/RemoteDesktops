@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using RemoteDesktops.Models;
+using RemoteDesktops.Services;
 
 namespace RemoteDesktops.Controls;
 
@@ -369,6 +370,19 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         try { adv.SmartSizing = true; } catch { }
         try { adv.EnableCredSspSupport = true; } catch { }
         try { adv.AuthenticationLevel = 2; } catch { }
+        try { adv.RedirectClipboard = Connection.RedirectClipboard; } catch { }
+        try { adv.RedirectDrives = Connection.RedirectDrives; } catch { }
+        try { adv.RedirectPrinters = Connection.RedirectPrinters; } catch { }
+
+        dynamic? secured = null;
+        try { secured = ocx.SecuredSettings3; } catch { }
+        if (secured is null) { try { secured = ocx.SecuredSettings2; } catch { } }
+        if (secured is null) { try { secured = ocx.SecuredSettings; } catch { } }
+        if (secured is not null)
+        {
+            // 0 = play on this computer, 2 = do not play
+            try { secured.AudioRedirectionMode = Connection.RedirectAudio ? 0 : 2; } catch { }
+        }
     }
 
     /// <summary>
@@ -434,8 +448,9 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
         {
             dynamic ocx = _rdp!.Ocx!;
             int code = (int)ocx.ExtendedDisconnectReason;
-            if (code != 0)
-                return $"\n\n(Extended disconnect reason code: {code})";
+            string? formatted = RdpDisconnectReasons.FormatExtendedReason(code);
+            if (!string.IsNullOrEmpty(formatted))
+                return $"\n\n{formatted}";
         }
         catch { }
         return string.Empty;

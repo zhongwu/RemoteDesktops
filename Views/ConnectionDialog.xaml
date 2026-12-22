@@ -86,6 +86,27 @@
                           Foreground="{StaticResource TextPrimary}"
                           Margin="0,0,0,12"/>
 
+                <StackPanel Margin="0,0,0,12">
+                    <TextBlock Text="Resource Sharing" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,6"/>
+                    <CheckBox x:Name="ClipboardCheck"
+                              Content="Share clipboard"
+                              Foreground="{StaticResource TextPrimary}"
+                              Margin="0,0,0,6"/>
+                    <StackPanel x:Name="RdpRedirectionPanel">
+                        <CheckBox x:Name="DrivesCheck"
+                                  Content="Share host drives (RDP)"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  Margin="0,0,0,6"/>
+                        <CheckBox x:Name="PrintersCheck"
+                                  Content="Share local printers (RDP)"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  Margin="0,0,0,6"/>
+                        <CheckBox x:Name="AudioCheck"
+                                  Content="Play remote audio on this PC (RDP)"
+                                  Foreground="{StaticResource TextPrimary}"/>
+                    </StackPanel>
+                </StackPanel>
+
                 <TextBlock Text="Notes" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4"/>
                 <TextBox x:Name="NotesBox" Style="{StaticResource DarkTextBox}" Height="64"
                          TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top"
