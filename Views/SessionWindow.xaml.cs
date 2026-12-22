@@ -1,15 +1,22 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using RemoteDesktops.Controls;
-using RemoteDesktops.Models;
 
 namespace RemoteDesktops.Views;
 
 public partial class SessionWindow : Window
 {
+    private const int WM_MOVING = 0x0216;
     private const int WM_ENTERSIZEMOVE = 0x0231;
     private const int WM_EXITSIZEMOVE = 0x0232;
+    private const int WM_SYSCOMMAND = 0x0112;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int SC_MOVE_CAPTION = 0xF012;
+    private const int VK_LBUTTON = 0x01;
+    private const int VK_RBUTTON = 0x02;
+    private const int SM_SWAPBUTTON = 23;
 
     private readonly MainWindow _ownerMain;
     private readonly ISessionView _sessionView;
@@ -18,14 +25,19 @@ public partial class SessionWindow : Window
     private readonly Action _onCloseRequested;
 
     private System.Windows.Interop.HwndSource? _hwndSource;
-    private bool _trackingMove;
+    private bool _inSizeMove;
+    private bool _isMoving;
+    private bool _dockHoverActive;
+    private bool _pendingDock;
     private bool _isDocking;
+    private bool _isClosed;
     private bool _isFullscreen;
     private WindowStyle _previousWindowStyle;
     private WindowState _previousWindowState;
     private ResizeMode _previousResizeMode;
 
     public ISessionView SessionView => _sessionView;
+    public bool IsClosedOrDocking => _isClosed || _isDocking || _pendingDock;
 
     public SessionWindow(MainWindow ownerMain, ISessionView sessionView, Action? onConnectionEstablished = null)
     {
@@ -38,10 +50,6 @@ public partial class SessionWindow : Window
         _onCloseRequested = Close;
 
         Title = $"{sessionView.Connection.Name} — RemoteDesktops";
-        HeaderTitle.Text = sessionView.SessionTitle;
-        ProtocolBadge.Background = (System.Windows.Media.Brush)FindResource(
-            sessionView.Connection.Protocol == ProtocolType.Rdp ? "RdpBadgeBrush" : "VncBadgeBrush");
-        ProtocolBadgeText.Text = sessionView.Connection.ProtocolLabel;
 
         var element = (UIElement)sessionView;
         element.Visibility = Visibility.Visible;
@@ -53,27 +61,48 @@ public partial class SessionWindow : Window
         _sessionView.CloseRequested += _onCloseRequested;
 
         SourceInitialized += OnSourceInitialized;
-        LocationChanged += OnLocationChanged;
     }
 
-    public void StartInteractiveDrag()
+    public void BeginTearOffDrag()
     {
-        try
-        {
-            if (Mouse.LeftButton == MouseButtonState.Pressed)
-                DragMove();
-        }
-        catch
-        {
-            // Mouse button may have already been released.
-        }
+        if (IsClosedOrDocking || !IsPrimaryMouseButtonPhysicallyDown())
+            return;
+
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        var cursor = System.Windows.Forms.Cursor.Position;
+        Left = cursor.X / dpi.DpiScaleX - 180;
+        Top = cursor.Y / dpi.DpiScaleY - 16;
+
+        Activate();
+        BeginInteractiveMove();
+    }
+
+    private void BeginInteractiveMove()
+    {
+        IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || IsClosedOrDocking)
+            return;
+
+        NativeMethods.ReleaseCapture();
+        NativeMethods.SendMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_MOVE_CAPTION, IntPtr.Zero);
+
+        if (!IsClosedOrDocking && hwnd != IntPtr.Zero)
+            NativeMethods.SendMessage(hwnd, WM_LBUTTONUP, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private static bool IsPrimaryMouseButtonPhysicallyDown()
+    {
+        int primaryVk = NativeMethods.GetSystemMetrics(SM_SWAPBUTTON) != 0 ? VK_RBUTTON : VK_LBUTTON;
+        return (NativeMethods.GetAsyncKeyState(primaryVk) & 0x8000) != 0;
     }
 
     public void DetachSessionViewForDock()
     {
         _isDocking = true;
-        _trackingMove = false;
-        _ownerMain.SetDockDropHighlight(false);
+        _pendingDock = false;
+        _inSizeMove = false;
+        _isMoving = false;
+        ClearDockHover();
 
         if (_isFullscreen)
             ExitFullscreen();
@@ -81,8 +110,9 @@ public partial class SessionWindow : Window
         UnsubscribeSessionHandlers();
         DetachHwndHook();
         SessionHost.Children.Remove((UIElement)_sessionView);
-        Close();
     }
+
+    public void CloseAfterDock() => Close();
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
@@ -103,56 +133,53 @@ public partial class SessionWindow : Window
     {
         if (msg == WM_ENTERSIZEMOVE)
         {
-            _trackingMove = true;
+            _inSizeMove = true;
+            _isMoving = false;
         }
-        else if (msg == WM_EXITSIZEMOVE && _trackingMove)
+        else if (msg == WM_MOVING && _inSizeMove && !IsClosedOrDocking)
         {
-            _trackingMove = false;
+            _isMoving = true;
             var cursor = System.Windows.Forms.Cursor.Position;
-            _ownerMain.SetDockDropHighlight(false);
+            UpdateDockHover(cursor.X, cursor.Y);
+        }
+        else if (msg == WM_EXITSIZEMOVE && _inSizeMove)
+        {
+            bool wasMoving = _isMoving;
+            _inSizeMove = false;
+            _isMoving = false;
+            ClearDockHover();
 
-            if (!_isDocking && _ownerMain.IsPointInDockZone(cursor.X, cursor.Y))
+            if (wasMoving && !IsClosedOrDocking)
             {
-                int dropX = cursor.X;
-                Dispatcher.BeginInvoke(() =>
+                var cursor = System.Windows.Forms.Cursor.Position;
+                if (_ownerMain.IsPointInDockZone(cursor.X, cursor.Y))
                 {
-                    if (!_isDocking)
-                        _ownerMain.DockFromWindow(this, dropX);
-                });
+                    _pendingDock = true;
+                    int dropX = cursor.X;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_isDocking && !_isClosed)
+                            _ownerMain.DockFromWindow(this, dropX);
+                    });
+                }
             }
         }
 
         return IntPtr.Zero;
     }
 
-    private void OnLocationChanged(object? sender, EventArgs e)
+    private void UpdateDockHover(int screenX, int screenY)
+        => SetDockHover(_ownerMain.IsPointInDockZone(screenX, screenY));
+
+    private void ClearDockHover()
+        => SetDockHover(false);
+
+    private void SetDockHover(bool active)
     {
-        if (!_trackingMove || _isDocking) return;
-        var cursor = System.Windows.Forms.Cursor.Position;
-        _ownerMain.UpdateDockDropHighlight(cursor.X, cursor.Y);
+        if (active == _dockHoverActive) return;
+        _dockHoverActive = active;
+        _ownerMain.SetDockDropHighlight(active);
     }
-
-    private void DockBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.OriginalSource is DependencyObject src
-            && FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(src) != null)
-        {
-            return;
-        }
-
-        if (e.ClickCount == 2)
-        {
-            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-            return;
-        }
-
-        StartInteractiveDrag();
-    }
-
-    private void Dock_Click(object sender, RoutedEventArgs e)
-        => _ownerMain.DockFromWindow(this, dropCursorX: null);
-
-    private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
 
     private void ToggleFullscreen()
     {
@@ -171,7 +198,6 @@ public partial class SessionWindow : Window
         _previousWindowState = WindowState;
         _previousResizeMode = ResizeMode;
 
-        DockBar.Visibility = Visibility.Collapsed;
         ResizeMode = ResizeMode.NoResize;
         WindowState = WindowState.Normal;
         WindowStyle = WindowStyle.None;
@@ -187,7 +213,6 @@ public partial class SessionWindow : Window
         ResizeMode = _previousResizeMode;
         WindowState = WindowState.Normal;
         WindowState = _previousWindowState;
-        DockBar.Visibility = Visibility.Visible;
     }
 
     private void SessionWindow_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -209,8 +234,10 @@ public partial class SessionWindow : Window
 
     private void SessionWindow_Closing(object? sender, CancelEventArgs e)
     {
-        _trackingMove = false;
-        _ownerMain.SetDockDropHighlight(false);
+        _isClosed = true;
+        _inSizeMove = false;
+        _isMoving = false;
+        ClearDockHover();
         DetachHwndHook();
 
         if (_isDocking) return;
@@ -221,14 +248,19 @@ public partial class SessionWindow : Window
         _ownerMain.UnregisterDetachedWindow(this);
     }
 
-    private static T? FindAncestor<T>(DependencyObject? element) where T : DependencyObject
+    private static class NativeMethods
     {
-        while (element != null && element is not T)
-        {
-            element = element is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
-                ? System.Windows.Media.VisualTreeHelper.GetParent(element)
-                : LogicalTreeHelper.GetParent(element);
-        }
-        return element as T;
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     }
 }

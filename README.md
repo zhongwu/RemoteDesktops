@@ -18,7 +18,7 @@ For development builds, open any successful run under the repository's **Actions
 
 - **Tabbed, Floating & Fullscreen Sessions**
   - Keep multiple live RDP and VNC sessions open concurrently in tabs. Session controls remain hosted without re-parenting when switching tabs, keeping native RDP sessions intact.
-  - Drag tabs horizontally to reorder live (zero disconnect), or drag a tab out of the tab strip to pop it into a floating window; drag a floating window back onto the main tab strip (or click **Dock**) to re-dock it. **VNC** moves completely live, while **RDP** reconnects seamlessly without re-prompting and hands over any active SSH tunnel.
+  - Drag tabs horizontally to reorder live (zero disconnect), or drag a tab out of the tab strip to pop it into a floating window; drag a floating window's title bar back onto the main tab strip to re-dock it. Both **RDP** and **VNC** sessions move live without disconnecting.
   - Right-click connections to **Connect in New Window**, or open sessions in borderless fullscreen (`F11` or per-connection **Open fullscreen** preference).
   - Records each connection's last connected timestamp only once the session is established.
 
@@ -153,7 +153,7 @@ RemoteDesktops/
 │   ├── ConnectionDialog.xaml(.cs)     # Create/edit connection dialog
 │   ├── PasswordPromptDialog.xaml(.cs) # Password prompt when not saved or unavailable
 │   ├── RenameDialog.xaml(.cs)         # Rename/create folder or connection dialog
-│   └── SessionWindow.xaml(.cs)        # Detached floating session window with drag-to-dock bar
+│   └── SessionWindow.xaml(.cs)        # Detached floating session window with drag-to-dock
 ├── tests/
 │   └── RemoteDesktops.Tests/     # xUnit tests for encryption, storage recovery, and VncClient
 ├── installer/

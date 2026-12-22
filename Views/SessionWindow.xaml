@@ -8,51 +8,5 @@
         Background="{StaticResource BgDark}"
         KeyDown="SessionWindow_KeyDown"
         Closing="SessionWindow_Closing">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <Border x:Name="DockBar"
-                Grid.Row="0"
-                Background="{StaticResource BgPanel}"
-                BorderBrush="{StaticResource BorderBrushDark}"
-                BorderThickness="0,0,0,1"
-                Padding="10,4"
-                Cursor="SizeAll"
-                MouseLeftButtonDown="DockBar_MouseLeftButtonDown">
-            <DockPanel>
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <Button Content="Dock"
-                            Style="{StaticResource DarkButton}"
-                            Padding="9,2"
-                            FontSize="11.5"
-                            Margin="0,0,6,0"
-                            Cursor="Hand"
-                            ToolTip="Re-attach this session to the main window tab bar"
-                            Click="Dock_Click"/>
-                    <Button Content="Fullscreen"
-                            Style="{StaticResource AccentButton}"
-                            Padding="9,2"
-                            FontSize="11.5"
-                            Cursor="Hand"
-                            ToolTip="Toggle fullscreen (F11)"
-                            Click="Fullscreen_Click"/>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="ProtocolBadge" CornerRadius="3" Padding="5,1" Margin="0,0,8,0">
-                        <TextBlock x:Name="ProtocolBadgeText" Foreground="White" FontSize="10" FontWeight="Bold"/>
-                    </Border>
-                    <TextBlock x:Name="HeaderTitle" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <TextBlock Text="Drag title bar or this bar onto the main tab strip to dock"
-                               Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <Grid x:Name="SessionHost" Grid.Row="1"/>
-    </Grid>
+    <Grid x:Name="SessionHost"/>
 </Window>

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -25,6 +26,7 @@ public partial class MainWindow : Window
     private TabItem? _dragTab;
     private System.Windows.Point _dragStartScreenPx;
     private bool _isDraggingTab;
+    private bool _suppressSelectionChanged;
 
     // Fullscreen state: the main window itself goes fullscreen showing one session, so live sessions
     // are never re-parented (which would break the native RDP control).
@@ -409,7 +411,7 @@ public partial class MainWindow : Window
     private TabItem AttachSessionTab(ISessionView view, int? insertIndex)
     {
         var element = (UIElement)view;
-        element.Visibility = Visibility.Collapsed;
+        element.Visibility = Visibility.Visible;
         ContentHost.Children.Add(element);
 
         var tab = CreateSessionTab(view);
@@ -423,7 +425,8 @@ public partial class MainWindow : Window
             WorkspaceTabs.Items.Add(tab);
         }
 
-        WorkspaceTabs.SelectedItem = tab; // makes the session visible
+        WorkspaceTabs.SelectedItem = tab;
+        ShowSelectedTab();
         return tab;
     }
 
@@ -432,7 +435,7 @@ public partial class MainWindow : Window
         Action onEstablished = () => RecordConnectionEstablished(view.Connection);
         var window = new SessionWindow(this, view, onEstablished)
         {
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStartupLocation = WindowStartupLocation.Manual,
             Owner = null
         };
 
@@ -510,10 +513,6 @@ public partial class MainWindow : Window
         menu.Items.Add(closeItem);
         tab.ContextMenu = menu;
 
-        tab.PreviewMouseLeftButtonDown += Tab_PreviewMouseLeftButtonDown;
-        tab.PreviewMouseMove += Tab_PreviewMouseMove;
-        tab.PreviewMouseLeftButtonUp += Tab_PreviewMouseLeftButtonUp;
-
         Action onEstablished = () => RecordConnectionEstablished(sessionView.Connection);
         Action onFullscreen = () => ToggleFullscreen(tab);
         Action onClose = () => CloseSessionTab(tab, sessionView);
@@ -536,10 +535,20 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Tab_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void WorkspaceTabs_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not TabItem tab || tab.Tag is not ISessionView) return;
-        if (e.OriginalSource is DependencyObject src && FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(src) != null)
+        if (e.OriginalSource is not DependencyObject src) return;
+        if (FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(src) != null)
+            return;
+
+        var tab = FindAncestor<TabItem>(src);
+        if (tab == null || tab.Tag is not ISessionView)
+            return;
+
+        if (!ReferenceEquals(WorkspaceTabs.SelectedItem, tab))
+            WorkspaceTabs.SelectedItem = tab;
+
+        if (!WorkspaceTabs.CaptureMouse())
             return;
 
         var cursor = System.Windows.Forms.Cursor.Position;
@@ -548,12 +557,12 @@ public partial class MainWindow : Window
         _isDraggingTab = false;
     }
 
-    private void Tab_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    private void WorkspaceTabs_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (_dragTab == null || e.LeftButton != MouseButtonState.Pressed)
+        if (_dragTab == null) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
         {
-            _dragTab = null;
-            _isDraggingTab = false;
+            EndTabDrag();
             return;
         }
 
@@ -570,6 +579,13 @@ public partial class MainWindow : Window
                 return;
             }
             _isDraggingTab = true;
+            WorkspaceTabs.Cursor = System.Windows.Input.Cursors.SizeAll;
+        }
+
+        if (!WorkspaceTabs.IsLoaded || WorkspaceTabs.ActualWidth <= 0)
+        {
+            EndTabDrag();
+            return;
         }
 
         TabItem tab = _dragTab;
@@ -580,10 +596,9 @@ public partial class MainWindow : Window
             stripBounds.Left, stripBounds.Top, stripBounds.Right, stripBounds.Bottom,
             threshold: 36.0 * dpi.DpiScaleY))
         {
-            _dragTab = null;
-            _isDraggingTab = false;
-            tab.ReleaseMouseCapture();
-            DetachTabToWindow(tab, (cursor.X, cursor.Y));
+            var dropPoint = (cursor.X, cursor.Y);
+            EndTabDrag();
+            DetachTabToWindow(tab, dropPoint);
             return;
         }
 
@@ -592,22 +607,46 @@ public partial class MainWindow : Window
         if (currentIndex < 1) return;
 
         var bounds = GetSessionTabScreenBounds();
+        if (bounds.Count != WorkspaceTabs.Items.Count - 1) return;
+
         int rawIndex = TabDragHelper.ComputeInsertIndex(cursor.X, bounds, pinnedPrefixCount: 1);
-        int targetIndex = rawIndex > currentIndex ? rawIndex - 1 : rawIndex;
-        targetIndex = Math.Clamp(targetIndex, 1, WorkspaceTabs.Items.Count - 1);
+        int targetIndex = TabDragHelper.ComputeReorderTargetIndex(
+            currentIndex, rawIndex, WorkspaceTabs.Items.Count, pinnedPrefixCount: 1);
 
         if (targetIndex != currentIndex)
         {
-            WorkspaceTabs.Items.Remove(tab);
-            WorkspaceTabs.Items.Insert(targetIndex, tab);
-            WorkspaceTabs.SelectedItem = tab;
+            _suppressSelectionChanged = true;
+            try
+            {
+                WorkspaceTabs.Items.Remove(tab);
+                WorkspaceTabs.Items.Insert(targetIndex, tab);
+                WorkspaceTabs.SelectedItem = tab;
+                WorkspaceTabs.UpdateLayout();
+            }
+            finally
+            {
+                _suppressSelectionChanged = false;
+            }
         }
     }
 
-    private void Tab_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void WorkspaceTabs_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        => EndTabDrag();
+
+    private void WorkspaceTabs_LostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e)
     {
         _dragTab = null;
         _isDraggingTab = false;
+        WorkspaceTabs.ClearValue(CursorProperty);
+    }
+
+    private void EndTabDrag()
+    {
+        _dragTab = null;
+        _isDraggingTab = false;
+        WorkspaceTabs.ClearValue(CursorProperty);
+        if (WorkspaceTabs.IsMouseCaptured)
+            WorkspaceTabs.ReleaseMouseCapture();
     }
 
     private void DetachTabToWindow(TabItem tab, (int X, int Y)? cursorScreenPx)
@@ -627,24 +666,7 @@ public partial class MainWindow : Window
             WorkspaceTabs.SelectedItem = ManagerTab;
         ShowSelectedTab();
 
-        SessionWindow window;
-        RdpSessionView? rdpToReconnect = null;
-        string? rdpPassword = null;
-
-        if (sessionView is RdpSessionView oldRdp)
-        {
-            RdpHandoffState handoff = oldRdp.DetachForTransfer();
-            var newRdp = new RdpSessionView(oldRdp.Connection);
-            newRdp.AdoptHandoff(handoff);
-            rdpToReconnect = newRdp;
-            rdpPassword = handoff.Password;
-            window = CreateDetachedWindow(newRdp);
-        }
-        else
-        {
-            // VNC transfers completely live with zero disconnect.
-            window = CreateDetachedWindow(sessionView);
-        }
+        var window = CreateDetachedWindow(sessionView);
 
         if (cursorScreenPx.HasValue)
         {
@@ -654,10 +676,18 @@ public partial class MainWindow : Window
         }
 
         window.Show();
-        rdpToReconnect?.Connect(rdpPassword);
+
+        if (sessionView is RdpSessionView rdpView)
+            rdpView.NotifyHostWindowChanged();
 
         if (cursorScreenPx.HasValue)
-            window.StartInteractiveDrag();
+        {
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+            {
+                if (!window.IsClosedOrDocking)
+                    window.BeginTearOffDrag();
+            });
+        }
     }
 
     public void DockFromWindow(SessionWindow window, int? dropCursorX)
@@ -673,21 +703,12 @@ public partial class MainWindow : Window
         }
 
         ISessionView sessionView = window.SessionView;
-        if (sessionView is RdpSessionView oldRdp)
-        {
-            RdpHandoffState handoff = oldRdp.DetachForTransfer();
-            window.DetachSessionViewForDock();
+        window.DetachSessionViewForDock();
+        AttachSessionTab(sessionView, insertIndex);
+        window.CloseAfterDock();
 
-            var newRdp = new RdpSessionView(oldRdp.Connection);
-            newRdp.AdoptHandoff(handoff);
-            AttachSessionTab(newRdp, insertIndex);
-            newRdp.Connect(handoff.Password);
-        }
-        else
-        {
-            window.DetachSessionViewForDock();
-            AttachSessionTab(sessionView, insertIndex);
-        }
+        if (sessionView is RdpSessionView rdpView)
+            rdpView.NotifyHostWindowChanged();
 
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
@@ -698,20 +719,48 @@ public partial class MainWindow : Window
 
     public bool IsPointInDockZone(int screenX, int screenY)
     {
-        if (WindowState == WindowState.Minimized || _fullscreenTab != null || !IsVisible)
+        if (WindowState == WindowState.Minimized
+            || _fullscreenTab != null
+            || !IsVisible
+            || !WorkspaceTabs.IsLoaded
+            || WorkspaceTabs.ActualWidth <= 0)
+        {
             return false;
+        }
 
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
         var strip = GetTabStripScreenBounds();
-        return TabDragHelper.IsInsideDockZone(
-            screenX, screenY, strip.Left, strip.Top, strip.Right, strip.Bottom, margin: 24.0 * dpi.DpiScaleY);
+        double windowTop = strip.Top;
+        IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out var rect))
+            windowTop = rect.Top;
+
+        return TabDragHelper.IsInsideWindowDockZone(
+            screenX, screenY,
+            windowTop, strip.Left, strip.Top, strip.Right, strip.Bottom,
+            horizontalMargin: 24.0 * dpi.DpiScaleX,
+            topMargin: 24.0 * dpi.DpiScaleY,
+            bottomMargin: 36.0 * dpi.DpiScaleY);
     }
 
     public void UpdateDockDropHighlight(int screenX, int screenY)
         => SetDockDropHighlight(IsPointInDockZone(screenX, screenY));
 
     public void SetDockDropHighlight(bool visible)
-        => DockDropIndicator.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    {
+        if (visible && WorkspaceTabs.IsLoaded && WorkspaceTabs.ActualWidth > 0)
+        {
+            DockDropIndicator.Width = WorkspaceTabs.ActualWidth;
+            DockDropIndicator.Height = Math.Max(28, WorkspaceTabs.ActualHeight);
+            DockDropPopup.HorizontalOffset = 0;
+            DockDropPopup.VerticalOffset = 0;
+            DockDropPopup.IsOpen = true;
+        }
+        else
+        {
+            DockDropPopup.IsOpen = false;
+        }
+    }
 
     private (double Left, double Top, double Right, double Bottom) GetTabStripScreenBounds()
     {
@@ -754,7 +803,7 @@ public partial class MainWindow : Window
 
     private void WorkspaceTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isInitialized || !ReferenceEquals(e.OriginalSource, WorkspaceTabs)) return;
+        if (!_isInitialized || _suppressSelectionChanged || !ReferenceEquals(e.OriginalSource, WorkspaceTabs)) return;
 
         if (_fullscreenTab != null && !ReferenceEquals(WorkspaceTabs.SelectedItem, _fullscreenTab))
             ExitFullscreen();
@@ -938,6 +987,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        SetDockDropHighlight(false);
+
         foreach (var win in _detachedWindows.ToList())
             win.Close();
 
@@ -953,4 +1004,20 @@ public partial class MainWindow : Window
     }
 
     #endregion
+
+    private static class NativeMethods
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    }
 }

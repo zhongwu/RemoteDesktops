@@ -6,12 +6,6 @@ using RemoteDesktops.Services;
 
 namespace RemoteDesktops.Controls;
 
-/// <summary>
-/// Carries in-memory credentials and any active SSH tunnel across an RDP window transfer
-/// so tear-off / re-dock reconnects seamlessly without re-prompting or dropping the tunnel.
-/// </summary>
-public sealed record RdpHandoffState(string? Password, string? GatewayPassword, SshTunnel? ActiveTunnel);
-
 public partial class RdpSessionView : System.Windows.Controls.UserControl, ISessionView
 {
     // RDP supports desktop sizes between 200 and 8192 pixels per side.
@@ -47,7 +41,6 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
     private string? _lastPassword;
     private string? _gatewayPassword;
     private SshTunnel? _tunnel;
-    private SshTunnel? _adoptedTunnel;
     private CancellationTokenSource? _tunnelCts;
     private int _connectAttempt;
     private bool _connectPending;
@@ -199,24 +192,27 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
     public void SetGatewayPassword(string? password) => _gatewayPassword = password;
 
-    public void AdoptHandoff(RdpHandoffState state)
+    /// <summary>
+    /// Refreshes the hosted ActiveX control after moving this view to another top-level window
+    /// while keeping the live RDP session intact.
+    /// </summary>
+    public void NotifyHostWindowChanged()
     {
-        _gatewayPassword = state.GatewayPassword;
-        _adoptedTunnel = state.ActiveTunnel;
-    }
+        if (_disposed) return;
+        CloseFloatingBar();
+        RdpHost.UpdateLayout();
+        try
+        {
+            _rdp?.Invalidate(true);
+            _rdp?.Update();
+        }
+        catch { }
 
-    public RdpHandoffState DetachForTransfer()
-    {
-        SshTunnel? tunnel = _tunnel is { IsRunning: true }
-            ? _tunnel
-            : (_adoptedTunnel is { IsRunning: true } ? _adoptedTunnel : null);
-        _tunnel = null;
-        _adoptedTunnel = null;
-
-        var state = new RdpHandoffState(_lastPassword, _gatewayPassword, tunnel);
-        Disconnect();
-        Dispose();
-        return state;
+        if (IsConnected)
+        {
+            _resizeTimer.Stop();
+            _resizeTimer.Start();
+        }
     }
 
     public void Connect(string? password)
@@ -259,16 +255,7 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
             return;
         }
 
-        SshTunnel? adopted = _adoptedTunnel;
-        _adoptedTunnel = null;
         CloseTunnel();
-
-        if (adopted is { IsRunning: true })
-        {
-            _tunnel = adopted;
-            StartRdpControlConnect(password, "127.0.0.1", adopted.LocalPort);
-            return;
-        }
 
         if (Connection.UseSshTunnel)
         {
@@ -649,9 +636,6 @@ public partial class RdpSessionView : System.Windows.Controls.UserControl, ISess
 
         try { _tunnel?.Dispose(); } catch { }
         _tunnel = null;
-
-        try { _adoptedTunnel?.Dispose(); } catch { }
-        _adoptedTunnel = null;
     }
 
     public void SendCtrlAltDel()
