@@ -1,5 +1,4 @@
 {
-    "dotnet.defaultSolution": "RemoteDesktops.csproj",
     "files.exclude": {
         "**/bin": true,
         "**/obj": true
