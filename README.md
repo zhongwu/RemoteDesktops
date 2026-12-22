@@ -23,10 +23,11 @@ A dark-themed Windows WPF desktop application (`net10.0-windows`) for organizing
   - Compact session bar that can be pinned or set to auto-hide as a floating top-edge bar (hover at the top edge to reveal).
   - One-click fallback to launch the connection in the external Windows `mstsc.exe` client.
 
-- **Built-in Pure-C# VNC Client** (`Services/VncClient.cs`, `Services/ClipboardMonitor.cs`, `Controls/VncSessionView.xaml.cs`)
-  - Implements RFB **3.3 / 3.7 / 3.8** supporting `None` and **VNC Authentication** (DES challenge-response).
+- **Built-in Pure-C# VNC Client** (`Services/VncClient.cs`, `Services/VncEncodingDecoder.cs`, `Services/ClipboardMonitor.cs`, `Controls/VncSessionView.xaml.cs`)
+  - Implements RFB **3.3 / 3.7 / 3.8** supporting `None`, **VNC Authentication** (DES challenge-response), and **VeNCrypt 0.2 TLS** (`X509None`, `X509Vnc`, `X509Plain`, `TLSNone`, `TLSVnc`, `TLSPlain`, `Plain`).
   - Bidirectional Latin-1 text clipboard sync (`ServerCutText` / `ClientCutText`) controlled by the per-connection **Share clipboard** option.
-  - Supports **Raw** and **CopyRect** encodings, pointer and scroll-wheel forwarding, keyboard-layout-aware character and special-key mapping, and a **Ctrl+Alt+Del** toolbar button.
+  - Supports **CopyRect**, **ZRLE**, **Zlib** (persistent zlib streams), and **Raw** encodings, pointer and scroll-wheel forwarding, keyboard-layout-aware character and special-key mapping, and a **Ctrl+Alt+Del** toolbar button.
+  - Viewer controls: **Fit / 1:1 scrollable scaling**, **View-Only** toggle, and a pinnable / auto-hide floating session bar matching the RDP view.
   - Isolated per-attempt sessions and an ordered outgoing writer prevent stale reconnects from affecting active sessions.
 
 - **Credential Security & Safe Storage** (`Services/EncryptionService.cs`, `Services/StorageService.cs`)
@@ -117,7 +118,8 @@ RemoteDesktops/
 │   ├── EncryptionService.cs      # Windows DPAPI encryption/decryption (crypt32.dll)
 │   ├── RdpDisconnectReasons.cs   # Human-readable RDP extended disconnect reason mapping
 │   ├── StorageService.cs         # Atomic JSON persistence, backups, corruption recovery, normalization
-│   └── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client
+│   ├── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client with VeNCrypt TLS
+│   └── VncEncodingDecoder.cs     # Persistent Zlib inflater and Zlib/ZRLE rectangle decoders
 ├── Views/
 │   ├── ConnectionDialog.xaml(.cs)     # Create/edit connection dialog
 │   ├── PasswordPromptDialog.xaml(.cs) # Password prompt when not saved or unavailable

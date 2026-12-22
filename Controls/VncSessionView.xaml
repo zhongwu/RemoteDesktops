@@ -7,42 +7,86 @@
              PreviewKeyDown="Session_KeyDown"
              PreviewKeyUp="Session_KeyUp"
              LostKeyboardFocus="Session_LostKeyboardFocus">
+    <UserControl.Resources>
+        <Style x:Key="BarButton" TargetType="Button" BasedOn="{StaticResource DarkButton}">
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+        </Style>
+        <Style x:Key="BarAccentButton" TargetType="Button" BasedOn="{StaticResource AccentButton}">
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+        </Style>
+        <Style x:Key="BarIconButton" TargetType="Button" BasedOn="{StaticResource DarkButton}">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="5,3"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Session Toolbar -->
-        <Border Grid.Row="0" Background="#1D2028" BorderBrush="#303644" BorderThickness="0,0,0,1" Padding="10,6">
-            <DockPanel>
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Button Content="Ctrl+Alt+Del" Style="{StaticResource DarkButton}" Margin="0,0,6,0" Click="CtrlAltDel_Click"/>
-                    <Button Content="Reconnect" Style="{StaticResource DarkButton}" Margin="0,0,6,0" Click="Reconnect_Click"/>
-                    <Button Content="Fullscreen (F11)" Style="{StaticResource AccentButton}" Margin="0,0,6,0" Click="Fullscreen_Click"/>
-                    <Button Content="Disconnect" Style="{StaticResource DarkButton}" Click="Disconnect_Click"/>
+        <!-- Session bar. When unpinned, BarContent moves into FloatingBar and this border collapses. -->
+        <Border x:Name="DockedBar" Grid.Row="0" Background="#1D2028" BorderBrush="#303644" BorderThickness="0,0,0,1" Padding="6,3">
+            <Grid x:Name="BarContent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="PinButton" Grid.Column="0" Style="{StaticResource BarIconButton}"
+                        Content="&#xE840;" Click="PinBar_Click"/>
+                <Border Grid.Column="1" Background="{StaticResource VncBadgeBrush}" CornerRadius="3" Padding="4,0"
+                        Margin="0,0,6,0" VerticalAlignment="Center">
+                    <TextBlock Text="VNC" Foreground="White" FontSize="10" FontWeight="Bold"/>
+                </Border>
+                <TextBlock x:Name="TitleText" Grid.Column="2" Foreground="{StaticResource TextPrimary}" FontSize="12"
+                           FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock x:Name="StatusText" Grid.Column="3" Text="Connecting..." Foreground="{StaticResource TextSecondary}"
+                           FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                <StackPanel Grid.Column="4" Orientation="Horizontal">
+                    <Button x:Name="ScaleButton" Content="Fit" Style="{StaticResource BarButton}"
+                            ToolTip="Scaling: Fit to window (click for 1:1 actual size)" Click="ToggleScale_Click"/>
+                    <Button x:Name="ViewOnlyButton" Content="View-Only" Style="{StaticResource BarButton}"
+                            ToolTip="Disable mouse and keyboard input (read-only view)" Click="ToggleViewOnly_Click"/>
+                    <Button x:Name="CtrlAltDelButton" Content="Ctrl+Alt+Del" Style="{StaticResource BarButton}"
+                            Click="CtrlAltDel_Click"/>
+                    <Button Content="Reconnect" Style="{StaticResource BarButton}" Click="Reconnect_Click"/>
+                    <Button Content="Fullscreen" Style="{StaticResource BarAccentButton}"
+                            ToolTip="Toggle fullscreen (F11)" Click="Fullscreen_Click"/>
+                    <Button Content="Disconnect" Style="{StaticResource BarButton}" Click="Disconnect_Click"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{StaticResource VncBadgeBrush}" CornerRadius="3" Padding="6,2" Margin="0,0,8,0">
-                        <TextBlock Text="VNC" Foreground="White" FontSize="11" FontWeight="Bold"/>
-                    </Border>
-                    <TextBlock x:Name="TitleText" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <TextBlock x:Name="StatusText" Text="Connecting..." Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
-                </StackPanel>
-            </DockPanel>
+            </Grid>
         </Border>
 
         <!-- VNC Framebuffer Surface -->
-        <Grid Grid.Row="1" Background="Black">
-            <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Image x:Name="ScreenImage"
-                       Stretch="None"
-                       RenderOptions.BitmapScalingMode="Linear"
-                       MouseMove="Screen_MouseMove"
-                       MouseDown="Screen_MouseDown"
-                       MouseUp="Screen_MouseUp"
-                       MouseWheel="Screen_MouseWheel"/>
-            </Viewbox>
+        <Grid x:Name="SessionArea" Grid.Row="1" Background="Black">
+            <ScrollViewer x:Name="ScreenScrollViewer"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Disabled"
+                          Background="Black"
+                          Focusable="False">
+                <Viewbox x:Name="ScreenViewbox" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image x:Name="ScreenImage"
+                           Stretch="None"
+                           RenderOptions.BitmapScalingMode="Linear"
+                           MouseMove="Screen_MouseMove"
+                           MouseDown="Screen_MouseDown"
+                           MouseUp="Screen_MouseUp"
+                           MouseWheel="Screen_MouseWheel"/>
+                </Viewbox>
+            </ScrollViewer>
 
             <Border x:Name="OverlayPanel" Background="#D8111318" Visibility="Collapsed">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
@@ -51,6 +95,12 @@
                     <Button Content="Reconnect" Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Click="Reconnect_Click"/>
                 </StackPanel>
             </Border>
+
+            <Popup x:Name="FloatingBar" PlacementTarget="{Binding ElementName=SessionArea}" Placement="Relative"
+                   AllowsTransparency="True" StaysOpen="True" PopupAnimation="Slide">
+                <Border x:Name="FloatingBarBorder" Background="#F01D2028" BorderBrush="#3A4050"
+                        BorderThickness="1,0,1,1" CornerRadius="0,0,8,8" Padding="6,3"/>
+            </Popup>
         </Grid>
     </Grid>
 </UserControl>

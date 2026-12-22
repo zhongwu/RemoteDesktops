@@ -210,7 +210,9 @@ public class VncClientTests
             await stream.WriteAsync(init);
 
             await ReadExactAsync(stream, 20);        // SetPixelFormat
-            await ReadExactAsync(stream, 12);        // SetEncodings (2 encodings)
+            byte[] encHdr = await ReadExactAsync(stream, 4); // SetEncodings header
+            ushort encCount = BinaryPrimitives.ReadUInt16BigEndian(encHdr.AsSpan(2, 2));
+            await ReadExactAsync(stream, encCount * 4);
 
             await afterHandshake(stream);
         }

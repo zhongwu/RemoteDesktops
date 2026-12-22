@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,8 +9,9 @@ using System.Threading.Channels;
 namespace RemoteDesktops.Services;
 
 /// <summary>
-/// Lightweight pure-C# RFB (VNC) 3.3 / 3.7 / 3.8 client supporting None and VNC Authentication (DES),
-/// Raw and CopyRect encodings, and mouse/keyboard forwarding.
+/// Lightweight pure-C# RFB (VNC) 3.3 / 3.7 / 3.8 client supporting None, VNC Authentication (DES),
+/// VeNCrypt 0.2 TLS (X509/TLS None, VncAuth, Plain), Raw / CopyRect / Zlib / ZRLE encodings,
+/// clipboard sync, and mouse/keyboard forwarding.
 ///
 /// Every connection attempt owns an isolated <see cref="Session"/>, so a stale receive loop from a
 /// previous connection can never affect (or report on) a newer one. All outgoing messages go through a
@@ -25,7 +27,9 @@ public sealed class VncClient : IDisposable
     private sealed class Session
     {
         public required TcpClient Tcp { get; init; }
-        public NetworkStream? Stream { get; set; }
+        public Stream? Stream { get; set; }
+        public VncZlibInflater? ZlibInflater { get; set; }
+        public VncZlibInflater? ZrleInflater { get; set; }
         public CancellationTokenSource Cts { get; } = new();
         public Channel<byte[]> Outbox { get; } =
             Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
@@ -48,7 +52,13 @@ public sealed class VncClient : IDisposable
     public event Action<string>? ServerClipboardReceived;
     public event Action<string>? Disconnected; // only raised for unexpected disconnects
 
-    public async Task ConnectAsync(string host, int port, string? password, CancellationToken ct = default)
+    public async Task ConnectAsync(
+        string host,
+        int port,
+        string? password,
+        string? username = null,
+        RemoteCertificateValidationCallback? tlsCertValidation = null,
+        CancellationToken ct = default)
     {
         Disconnect();
 
@@ -62,7 +72,7 @@ public sealed class VncClient : IDisposable
         {
             await session.Tcp.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
             session.Stream = session.Tcp.GetStream();
-            await HandshakeAsync(session, host, password, timeout.Token).ConfigureAwait(false);
+            await HandshakeAsync(session, host, username, password, tlsCertValidation, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested
                                                  && !session.Cts.IsCancellationRequested
@@ -97,7 +107,13 @@ public sealed class VncClient : IDisposable
 
     // ------------------------------------------------------------------ handshake
 
-    private async Task HandshakeAsync(Session s, string host, string? password, CancellationToken ct)
+    private async Task HandshakeAsync(
+        Session s,
+        string host,
+        string? username,
+        string? password,
+        RemoteCertificateValidationCallback? tlsCertValidation,
+        CancellationToken ct)
     {
         Stream stream = s.Stream!;
 
@@ -122,7 +138,9 @@ public sealed class VncClient : IDisposable
                     $"VNC connection refused: {await ReadReasonStringAsync(stream, ct).ConfigureAwait(false)}");
 
             byte[] types = await ReadExactAsync(stream, count, ct).ConfigureAwait(false);
-            if (types.Contains((byte)1) && string.IsNullOrEmpty(password))
+            if (types.Contains((byte)19))
+                chosenSecurity = 19; // VeNCrypt (TLS)
+            else if (types.Contains((byte)1) && string.IsNullOrEmpty(password))
                 chosenSecurity = 1; // None
             else if (types.Contains((byte)2))
                 chosenSecurity = 2; // VNC Authentication
@@ -145,7 +163,8 @@ public sealed class VncClient : IDisposable
             chosenSecurity = (byte)secType;
         }
 
-        // 3. VNC Authentication (DES challenge-response)
+        // 3. Authentication (classic VNC Auth or VeNCrypt 0.2)
+        bool expectSecurityResult = is38 || chosenSecurity == 2;
         if (chosenSecurity == 2)
         {
             if (string.IsNullOrEmpty(password))
@@ -154,9 +173,15 @@ public sealed class VncClient : IDisposable
             byte[] challenge = await ReadExactAsync(stream, 16, ct).ConfigureAwait(false);
             await WriteDirectAsync(stream, EncryptVncChallenge(challenge, password), ct).ConfigureAwait(false);
         }
+        else if (chosenSecurity == 19)
+        {
+            expectSecurityResult = await PerformVeNCryptAsync(s, host, username, password, tlsCertValidation, is38, ct)
+                .ConfigureAwait(false);
+            stream = s.Stream!; // refresh after possible TLS upgrade
+        }
 
         // 4. SecurityResult (always in RFB 3.8; for 3.3/3.7 only when authentication was used)
-        if (is38 || chosenSecurity == 2)
+        if (expectSecurityResult)
         {
             uint result = BinaryPrimitives.ReadUInt32BigEndian(await ReadExactAsync(stream, 4, ct).ConfigureAwait(false));
             if (result != 0)
@@ -200,13 +225,118 @@ public sealed class VncClient : IDisposable
         setPixelFormat[16] = 0;  // blue-shift
         await WriteDirectAsync(stream, setPixelFormat, ct).ConfigureAwait(false);
 
-        // 8. SetEncodings: CopyRect (1), Raw (0)
-        byte[] setEncodings = new byte[12];
+        // 8. SetEncodings: CopyRect (1), ZRLE (16), Zlib (6), Raw (0)
+        byte[] setEncodings = new byte[20];
         setEncodings[0] = 2;
-        BinaryPrimitives.WriteUInt16BigEndian(setEncodings.AsSpan(2, 2), 2);
-        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(4, 4), 1);
-        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(8, 4), 0);
+        BinaryPrimitives.WriteUInt16BigEndian(setEncodings.AsSpan(2, 2), 4);
+        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(4, 4), 1);  // CopyRect
+        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(8, 4), 16); // ZRLE
+        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(12, 4), 6); // Zlib
+        BinaryPrimitives.WriteInt32BigEndian(setEncodings.AsSpan(16, 4), 0); // Raw
         await WriteDirectAsync(stream, setEncodings, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> PerformVeNCryptAsync(
+        Session s,
+        string host,
+        string? username,
+        string? password,
+        RemoteCertificateValidationCallback? tlsCertValidation,
+        bool is38,
+        CancellationToken ct)
+    {
+        Stream stream = s.Stream!;
+
+        // 1. Version negotiation (client requests 0.2; status 0 = accepted)
+        byte[] serverVer = await ReadExactAsync(stream, 2, ct).ConfigureAwait(false);
+        await WriteDirectAsync(stream, new byte[] { 0, 2 }, ct).ConfigureAwait(false);
+        byte versionStatus = (await ReadExactAsync(stream, 1, ct).ConfigureAwait(false))[0];
+        if (versionStatus != 0)
+            throw new NotSupportedException($"Unsupported VeNCrypt version {serverVer[0]}.{serverVer[1]}.");
+
+        // 2. Read offered subtypes (uint32 big-endian)
+        byte subCount = (await ReadExactAsync(stream, 1, ct).ConfigureAwait(false))[0];
+        if (subCount == 0)
+            throw new InvalidOperationException("VeNCrypt server offered no security subtypes.");
+
+        byte[] subBytes = await ReadExactAsync(stream, subCount * 4, ct).ConfigureAwait(false);
+        uint[] subtypes = new uint[subCount];
+        for (int i = 0; i < subCount; i++)
+            subtypes[i] = BinaryPrimitives.ReadUInt32BigEndian(subBytes.AsSpan(i * 4, 4));
+
+        // 3. Pick best supported subtype (prefer X509 TLS over anonymous TLS over Plain)
+        uint[] preference;
+        if (!string.IsNullOrEmpty(password))
+        {
+            preference = !string.IsNullOrEmpty(username)
+                ? new uint[] { 262, 261, 259, 258, 260, 257, 256 }
+                : new uint[] { 261, 258, 260, 257, 262, 259, 256 };
+        }
+        else
+        {
+            preference = new uint[] { 260, 257, 261, 258, 262, 259, 256 };
+        }
+
+        uint chosenSubtype = 0;
+        foreach (uint candidate in preference)
+        {
+            if (subtypes.Contains(candidate))
+            {
+                chosenSubtype = candidate;
+                break;
+            }
+        }
+
+        if (chosenSubtype == 0)
+            throw new NotSupportedException($"Unsupported VeNCrypt subtypes: {string.Join(", ", subtypes)}");
+
+        byte[] choiceBuf = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(choiceBuf, chosenSubtype);
+        await WriteDirectAsync(stream, choiceBuf, ct).ConfigureAwait(false);
+
+        // 4. Subtype ack: 1 = OK, 0 = rejected
+        byte ack = (await ReadExactAsync(stream, 1, ct).ConfigureAwait(false))[0];
+        if (ack == 0)
+            throw new InvalidOperationException($"VeNCrypt server rejected subtype {chosenSubtype}.");
+
+        // 5. Upgrade to TLS for subtypes 257..262
+        if (chosenSubtype is >= 257 and <= 262)
+        {
+            var sslStream = new SslStream(
+                s.Stream!,
+                leaveInnerStreamOpen: false,
+                tlsCertValidation ?? ((_, _, _, _) => true));
+            await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = host }, ct)
+                .ConfigureAwait(false);
+            s.Stream = sslStream;
+            stream = sslStream;
+        }
+
+        // 6. Inner authentication
+        if (chosenSubtype is 258 or 261) // TLSVnc / X509Vnc
+        {
+            if (string.IsNullOrEmpty(password))
+                throw new UnauthorizedAccessException("This VNC server requires a password.");
+
+            byte[] challenge = await ReadExactAsync(stream, 16, ct).ConfigureAwait(false);
+            await WriteDirectAsync(stream, EncryptVncChallenge(challenge, password), ct).ConfigureAwait(false);
+        }
+        else if (chosenSubtype is 256 or 259 or 262) // Plain / TLSPlain / X509Plain
+        {
+            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+                throw new UnauthorizedAccessException("This VNC server requires a username and password.");
+
+            byte[] userBytes = Encoding.UTF8.GetBytes(username);
+            byte[] passBytes = Encoding.UTF8.GetBytes(password);
+            byte[] plainMsg = new byte[8 + userBytes.Length + passBytes.Length];
+            BinaryPrimitives.WriteUInt32BigEndian(plainMsg.AsSpan(0, 4), (uint)userBytes.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(plainMsg.AsSpan(4, 4), (uint)passBytes.Length);
+            userBytes.CopyTo(plainMsg, 8);
+            passBytes.CopyTo(plainMsg, 8 + userBytes.Length);
+            await WriteDirectAsync(stream, plainMsg, ct).ConfigureAwait(false);
+        }
+
+        return is38 || chosenSubtype is not (257 or 260);
     }
 
     // ------------------------------------------------------------------ outgoing messages
@@ -329,6 +459,34 @@ public sealed class VncClient : IDisposable
                                 int srcX = BinaryPrimitives.ReadUInt16BigEndian(src.AsSpan(0, 2));
                                 int srcY = BinaryPrimitives.ReadUInt16BigEndian(src.AsSpan(2, 2));
                                 CopyRectReceived?.Invoke(srcX, srcY, x, y, w, h);
+                            }
+                            else if (encoding == 6) // Zlib
+                            {
+                                byte[] lenBuf = await ReadExactAsync(stream, 4, ct).ConfigureAwait(false);
+                                uint compressedLen = BinaryPrimitives.ReadUInt32BigEndian(lenBuf);
+                                if (compressedLen > VncEncodingDecoder.MaxCompressedRectBytes)
+                                    throw new InvalidDataException($"Zlib rectangle length too large: {compressedLen}");
+
+                                byte[] compressed = compressedLen > 0
+                                    ? await ReadExactAsync(stream, (int)compressedLen, ct).ConfigureAwait(false)
+                                    : Array.Empty<byte>();
+                                s.ZlibInflater ??= new VncZlibInflater();
+                                byte[] pixels = VncEncodingDecoder.DecodeZlib(s.ZlibInflater, compressed, w, h);
+                                FramebufferUpdated?.Invoke(x, y, w, h, pixels);
+                            }
+                            else if (encoding == 16) // ZRLE
+                            {
+                                byte[] lenBuf = await ReadExactAsync(stream, 4, ct).ConfigureAwait(false);
+                                uint compressedLen = BinaryPrimitives.ReadUInt32BigEndian(lenBuf);
+                                if (compressedLen > VncEncodingDecoder.MaxCompressedRectBytes)
+                                    throw new InvalidDataException($"ZRLE rectangle length too large: {compressedLen}");
+
+                                byte[] compressed = compressedLen > 0
+                                    ? await ReadExactAsync(stream, (int)compressedLen, ct).ConfigureAwait(false)
+                                    : Array.Empty<byte>();
+                                s.ZrleInflater ??= new VncZlibInflater();
+                                byte[] pixels = VncEncodingDecoder.DecodeZrle(s.ZrleInflater, compressed, w, h);
+                                FramebufferUpdated?.Invoke(x, y, w, h, pixels);
                             }
                             else
                             {
@@ -484,6 +642,8 @@ public sealed class VncClient : IDisposable
         s.Ready = false;
         try { s.Outbox.Writer.TryComplete(); } catch { }
         try { s.Cts.Cancel(); } catch { }
+        try { s.ZlibInflater?.Dispose(); } catch { }
+        try { s.ZrleInflater?.Dispose(); } catch { }
         try { s.Stream?.Dispose(); } catch { }
         try { s.Tcp.Dispose(); } catch { }
     }

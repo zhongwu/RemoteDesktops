@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using RemoteDesktops.Models;
 using RemoteDesktops.Services;
 
@@ -11,13 +13,25 @@ namespace RemoteDesktops.Controls;
 
 public partial class VncSessionView : System.Windows.Controls.UserControl, ISessionView
 {
+    // Auto-hide bar: shown after the mouse rests at the top edge, hidden shortly after it leaves.
+    private const double BarHotZoneHeight = 6;
+    private const double BarHoverMargin = 12;
+    private static readonly TimeSpan BarShowDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan BarHideDelay = TimeSpan.FromMilliseconds(700);
+
     private readonly VncClient _client = new();
     private readonly Dictionary<Key, uint> _downKeys = new();
+    private readonly DispatcherTimer _barTimer;
     private WriteableBitmap? _bitmap;
     private IDisposable? _clipboardSubscription;
     private string? _lastSyncedClipboardText;
     private string? _lastPassword;
     private byte _buttonMask;
+    private bool _barPinned = true;
+    private DateTime? _barHotSince;
+    private DateTime? _barLeftAt;
+    private bool _scaleToFit = true;
+    private bool _viewOnly;
     private bool _disposed;
     private int _connectAttempt; // results from superseded attempts (Reconnect, Disconnect) are ignored
 
@@ -34,7 +48,12 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     {
         InitializeComponent();
         Connection = connection;
-        TitleText.Text = SessionTitle;
+        TitleText.Text = Connection.Name;
+        TitleText.ToolTip = SessionTitle;
+        SetBarPinned(true);
+
+        _barTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _barTimer.Tick += (_, _) => UpdateFloatingBar();
 
         _client.Connected += OnVncConnected;
         _client.FramebufferUpdated += OnFramebufferUpdated;
@@ -46,6 +65,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         Unloaded += OnUnloaded;
         IsVisibleChanged += OnIsVisibleChanged;
         GotKeyboardFocus += OnGotKeyboardFocus;
+        SessionArea.SizeChanged += OnSessionAreaSizeChanged;
     }
 
     public async void Connect(string? password)
@@ -58,7 +78,11 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
 
         try
         {
-            await _client.ConnectAsync(Connection.Host, Connection.Port > 0 ? Connection.Port : 5900, password);
+            await _client.ConnectAsync(
+                Connection.Host,
+                Connection.Port > 0 ? Connection.Port : 5900,
+                password,
+                Connection.Username);
         }
         catch (OperationCanceledException)
         {
@@ -83,6 +107,8 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
 
     public void SendCtrlAltDel()
     {
+        if (_viewOnly) return;
+
         _client.SendKeyEvent(true, 0xFFE3);  // Control_L
         _client.SendKeyEvent(true, 0xFFE9);  // Alt_L
         _client.SendKeyEvent(true, 0xFFFF);  // Delete
@@ -96,10 +122,14 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
         if (_disposed) return;
         _disposed = true;
 
+        _barTimer.Stop();
+        CloseFloatingBar();
+
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
         IsVisibleChanged -= OnIsVisibleChanged;
         GotKeyboardFocus -= OnGotKeyboardFocus;
+        SessionArea.SizeChanged -= OnSessionAreaSizeChanged;
 
         _clipboardSubscription?.Dispose();
         _clipboardSubscription = null;
@@ -209,6 +239,14 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     {
         if (IsVisible)
             SyncLocalClipboardToServer();
+        else
+            CloseFloatingBar();
+    }
+
+    private void OnSessionAreaSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (FloatingBar.IsOpen)
+            PositionFloatingBar();
     }
 
     private void OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -270,7 +308,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
 
     private void Screen_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_client.IsConnected) return;
+        if (_viewOnly || !_client.IsConnected) return;
         var (x, y) = GetPointerCoords(e);
         _client.SendPointerEvent(_buttonMask, x, y);
     }
@@ -278,7 +316,7 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     private void Screen_MouseDown(object sender, MouseButtonEventArgs e)
     {
         Focus();
-        if (!_client.IsConnected) return;
+        if (_viewOnly || !_client.IsConnected) return;
 
         UpdateButtonMask(e.ChangedButton, true);
         ScreenImage.CaptureMouse(); // keep receiving events if the pointer leaves while a button is held
@@ -289,17 +327,17 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     private void Screen_MouseUp(object sender, MouseButtonEventArgs e)
     {
         UpdateButtonMask(e.ChangedButton, false);
-        if (_buttonMask == 0)
+        if (_buttonMask == 0 && ScreenImage.IsMouseCaptured)
             ScreenImage.ReleaseMouseCapture();
 
-        if (!_client.IsConnected) return;
+        if (_viewOnly || !_client.IsConnected) return;
         var (x, y) = GetPointerCoords(e);
         _client.SendPointerEvent(_buttonMask, x, y);
     }
 
     private void Screen_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (!_client.IsConnected) return;
+        if (_viewOnly || !_client.IsConnected) return;
         var (x, y) = GetPointerCoords(e);
         byte wheelBit = e.Delta > 0 ? (byte)8 : (byte)16;
         _client.SendPointerEvent((byte)(_buttonMask | wheelBit), x, y);
@@ -335,6 +373,8 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
             if (!e.IsRepeat) FullscreenRequested?.Invoke();
             return;
         }
+
+        if (_viewOnly) return;
 
         uint keysym = MapSpecialKey(key);
         if (keysym == 0) keysym = MapCharacterKey(key);
@@ -477,7 +517,153 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
             [Out, MarshalAs(UnmanagedType.LPWStr, SizeConst = 8)] StringBuilder pwszBuff, int cchBuff, uint wFlags);
     }
 
-    // ---------------------------------------------------------------- toolbar
+    // ---------------------------------------------------------------- toolbar & floating bar
+
+    private void PinBar_Click(object sender, RoutedEventArgs e) => SetBarPinned(!_barPinned);
+
+    private void SetBarPinned(bool pinned)
+    {
+        _barPinned = pinned;
+        PinButton.Content = pinned ? "\uE840" : "\uE718";
+        PinButton.ToolTip = pinned
+            ? "Auto-hide the bar (move the mouse to the top edge to show it)"
+            : "Keep the bar visible";
+
+        if (pinned)
+        {
+            _barTimer?.Stop();
+            CloseFloatingBar();
+            FloatingBarBorder.Child = null;
+            DockedBar.Child = BarContent;
+            DockedBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DockedBar.Child = null;
+            DockedBar.Visibility = Visibility.Collapsed;
+            FloatingBarBorder.Child = BarContent;
+            _barHotSince = null;
+            ShowFloatingBar();
+            _barTimer.Start();
+        }
+    }
+
+    private void ShowFloatingBar()
+    {
+        if (FloatingBar.IsOpen) return;
+
+        PositionFloatingBar();
+        FloatingBar.IsOpen = true;
+        _barLeftAt = null;
+    }
+
+    private void PositionFloatingBar()
+    {
+        FloatingBarBorder.MaxWidth = Math.Max(0, SessionArea.ActualWidth);
+        FloatingBarBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = Math.Min(FloatingBarBorder.DesiredSize.Width, SessionArea.ActualWidth);
+        FloatingBar.HorizontalOffset = Math.Max(0, (SessionArea.ActualWidth - width) / 2);
+        FloatingBar.VerticalOffset = 0;
+    }
+
+    private void CloseFloatingBar()
+    {
+        FloatingBar.IsOpen = false;
+        _barLeftAt = null;
+    }
+
+    private void UpdateFloatingBar()
+    {
+        if (_disposed || _barPinned) return;
+
+        var window = Window.GetWindow(this);
+        if (!IsVisible || window == null || !window.IsActive || window.WindowState == WindowState.Minimized)
+        {
+            CloseFloatingBar();
+            _barHotSince = null;
+            return;
+        }
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var screenPoint = new System.Windows.Point(cursor.X, cursor.Y);
+
+        System.Windows.Point p;
+        try { p = SessionArea.PointFromScreen(screenPoint); }
+        catch (InvalidOperationException) { return; }
+
+        bool inHotZone = p.X >= 0 && p.X <= SessionArea.ActualWidth && p.Y >= -1 && p.Y <= BarHotZoneHeight;
+
+        if (FloatingBar.IsOpen)
+        {
+            bool overBar = false;
+            try
+            {
+                var q = FloatingBarBorder.PointFromScreen(screenPoint);
+                overBar = q.X >= -BarHoverMargin && q.X <= FloatingBarBorder.ActualWidth + BarHoverMargin
+                       && q.Y >= -BarHoverMargin && q.Y <= FloatingBarBorder.ActualHeight + BarHoverMargin;
+            }
+            catch (InvalidOperationException) { }
+
+            if (overBar || inHotZone)
+            {
+                _barLeftAt = null;
+                return;
+            }
+
+            _barLeftAt ??= DateTime.UtcNow;
+            if (DateTime.UtcNow - _barLeftAt >= BarHideDelay)
+                CloseFloatingBar();
+            return;
+        }
+
+        if (!inHotZone)
+        {
+            _barHotSince = null;
+            return;
+        }
+
+        _barHotSince ??= DateTime.UtcNow;
+        if (DateTime.UtcNow - _barHotSince >= BarShowDelay)
+        {
+            _barHotSince = null;
+            ShowFloatingBar();
+        }
+    }
+
+    private void ToggleScale_Click(object sender, RoutedEventArgs e)
+    {
+        _scaleToFit = !_scaleToFit;
+        ScreenScrollViewer.HorizontalScrollBarVisibility = _scaleToFit ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        ScreenScrollViewer.VerticalScrollBarVisibility = _scaleToFit ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        ScreenViewbox.Stretch = _scaleToFit ? Stretch.Uniform : Stretch.None;
+        ScaleButton.Content = _scaleToFit ? "Fit" : "1:1";
+        ScaleButton.ToolTip = _scaleToFit
+            ? "Scaling: Fit to window (click for 1:1 actual size)"
+            : "Scaling: 1:1 actual size (click to fit window)";
+    }
+
+    private void ToggleViewOnly_Click(object sender, RoutedEventArgs e)
+    {
+        _viewOnly = !_viewOnly;
+        if (_viewOnly)
+        {
+            ReleaseAllKeys();
+            _buttonMask = 0;
+            if (ScreenImage.IsMouseCaptured)
+                ScreenImage.ReleaseMouseCapture();
+        }
+
+        ViewOnlyButton.BorderBrush = _viewOnly
+            ? (System.Windows.Media.Brush)FindResource("AccentBrush")
+            : (System.Windows.Media.Brush)FindResource("BorderBrushDark");
+        ViewOnlyButton.Background = _viewOnly
+            ? (System.Windows.Media.Brush)FindResource("AccentBrush")
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x2D, 0x32, 0x3E));
+        ViewOnlyButton.ToolTip = _viewOnly
+            ? "View-Only is ON (click to re-enable mouse and keyboard input)"
+            : "Disable mouse and keyboard input (read-only view)";
+        CtrlAltDelButton.IsEnabled = !_viewOnly;
+    }
 
     private void CtrlAltDel_Click(object sender, RoutedEventArgs e) => SendCtrlAltDel();
     private void Reconnect_Click(object sender, RoutedEventArgs e) => Connect(_lastPassword);
