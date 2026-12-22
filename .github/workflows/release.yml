@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version in x.y.z format (e.g. 1.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve and validate release version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raw = if ($env:EVENT_NAME -eq 'push') { $env:REF_NAME } else { $env:INPUT_VERSION }
+          $version = $raw.Trim().TrimStart('v', 'V')
+
+          if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+            throw "Invalid version '$raw'. Expected format x.y.z (or vx.y.z)."
+          }
+
+          $major = [int]$Matches[1]
+          $minor = [int]$Matches[2]
+          $build = [int]$Matches[3]
+          if ($major -gt 255 -or $minor -gt 255 -or $build -gt 65535) {
+            throw "Version '$version' exceeds MSI ProductVersion bounds (major<=255, minor<=255, build<=65535)."
+          }
+
+          $tag = "v$version"
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_VERSION=$version"
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG=$tag"
+          Write-Host "Resolved release version: $version (tag: $tag)" -ForegroundColor Cyan
+
+      - name: Run automated tests
+        run: dotnet test RemoteDesktops.slnx -c Release
+
+      - name: Build self-contained MSI installer, portable ZIP, and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\installer\build-installer.ps1 -Version $env:RELEASE_VERSION
+
+          $msiPath = "artifacts\installer\RemoteDesktops-$env:RELEASE_VERSION-x64.msi"
+          $zipPath = "artifacts\installer\RemoteDesktops-$env:RELEASE_VERSION-win-x64-portable.zip"
+          $sumsPath = "artifacts\installer\SHA256SUMS.txt"
+
+          if (-not (Test-Path $msiPath)) { throw "Expected MSI not found at $msiPath" }
+          Compress-Archive -Path "artifacts\publish\*" -DestinationPath $zipPath -Force
+
+          $lines = foreach ($path in @($msiPath, $zipPath)) {
+            $item = Get-Item $path
+            $hash = (Get-FileHash -Path $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($item.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path (Get-Location) $sumsPath), $lines)
+
+          Get-ChildItem "artifacts\installer" -File | Format-Table Name, Length -AutoSize
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ github.sha }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $msiPath = "artifacts\installer\RemoteDesktops-$version-x64.msi"
+          $zipPath = "artifacts\installer\RemoteDesktops-$version-win-x64-portable.zip"
+          $sumsPath = "artifacts\installer\SHA256SUMS.txt"
+
+          $prevErrorAction = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevErrorAction
+
+          if ($exists) {
+            Write-Host "Release $tag already exists — uploading updated assets..." -ForegroundColor Cyan
+            gh release upload $tag $msiPath $zipPath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+            Write-Host "Creating GitHub Release $tag ..." -ForegroundColor Cyan
+            $argsList = @(
+              'release', 'create', $tag,
+              $msiPath, $zipPath, $sumsPath,
+              '--title', "RemoteDesktops $tag",
+              '--target', $env:TARGET_SHA,
+              '--generate-notes'
+            )
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $argsList += '--prerelease'
+            }
+            gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }

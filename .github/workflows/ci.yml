@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run automated tests
+        run: dotnet test RemoteDesktops.slnx -c Release
+
+      - name: Build MSI installer, portable ZIP, and checksums
+        shell: pwsh
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = [Math]::Min([int]$env:RUN_NUMBER, 65535)
+          $version = "1.0.$build"
+
+          Write-Host "Building RemoteDesktops version $version ..." -ForegroundColor Cyan
+          .\installer\build-installer.ps1 -Version $version
+
+          $zipPath = "artifacts\installer\RemoteDesktops-$version-win-x64-portable.zip"
+          Compress-Archive -Path "artifacts\publish\*" -DestinationPath $zipPath -Force
+
+          $files = Get-ChildItem "artifacts\installer" -File |
+            Where-Object { $_.Extension -in '.msi', '.zip' } |
+            Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path (Resolve-Path "artifacts\installer") "SHA256SUMS.txt"), $lines)
+
+          Get-ChildItem "artifacts\installer" -File | Format-Table Name, Length -AutoSize
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RemoteDesktops-win-x64
+          path: |
+            artifacts/installer/*.msi
+            artifacts/installer/*.zip
+            artifacts/installer/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

@@ -2,6 +2,12 @@
 
 A dark-themed Windows WPF desktop application (`net10.0-windows`) for organizing and running **RDP** and **VNC** remote desktop sessions in tabs or borderless fullscreen.
 
+## Download
+
+Download the latest self-contained Windows x64 installer (`.msi`) or portable archive (`.zip`) — along with `SHA256SUMS.txt` — from [GitHub Releases](https://github.com/zhongwu/RemoteDesktops/releases).
+
+For development builds, open any successful run under the repository's **Actions** tab (**CI** workflow) and download the `RemoteDesktops-win-x64` artifact.
+
 ## Features
 
 - **Connection & Folder Organization**
@@ -86,6 +92,17 @@ Installer details:
 - Uses a fixed `UpgradeCode` for in-place major upgrades and prevents downgrades.
 - Leaves per-user connection data in `%LocalAppData%\RemoteDesktops` untouched.
 
+### Publishing a Release (CI/CD)
+
+Two GitHub Actions workflows automate builds and downloads:
+- **CI** (`.github/workflows/ci.yml`): Runs on every push/PR to `main`, executes `dotnet test RemoteDesktops.slnx -c Release`, and uploads the self-contained `.msi`, portable `.zip`, and `SHA256SUMS.txt` as the `RemoteDesktops-win-x64` workflow artifact.
+- **Release** (`.github/workflows/release.yml`): Publishes a GitHub Release with the `.msi`, portable `.zip`, and `SHA256SUMS.txt` attached whenever you push a version tag or run the workflow manually:
+  ```powershell
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+  Or trigger **Actions → Release → Run workflow** on GitHub and enter a version (`x.y.z`).
+
 ## Data Storage & Security
 
 - Connection data and view preferences are stored in `%LocalAppData%\RemoteDesktops\connections.json` (with automatic `connections.json.bak` backup).
@@ -109,6 +126,8 @@ RemoteDesktops/
 ├── MainWindow.xaml(.cs)          # Tabbed workspace, folder tree, views, search/filter, fullscreen
 ├── RemoteDesktops.csproj         # WPF + WinForms (.NET 10) project definition
 ├── RemoteDesktops.slnx           # Solution file (app + tests)
+├── .github/
+│   └── workflows/                # GitHub Actions CI and Release workflows (ci.yml, release.yml)
 ├── Assets/
 │   └── app.ico                   # Multi-resolution application icon (16–256 px)
 ├── Controls/

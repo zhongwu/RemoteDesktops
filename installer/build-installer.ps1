@@ -37,7 +37,7 @@ if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 Write-Host "Publishing RemoteDesktops (self-contained: $selfContained) ..." -ForegroundColor Cyan
 dotnet publish (Join-Path $root "RemoteDesktops.csproj") `
     -c Release -r $Runtime --self-contained $selfContained `
-    -p:DebugType=None -p:DebugSymbols=false `
+    -p:Version=$Version -p:DebugType=None -p:DebugSymbols=false `
     -o $staging
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
