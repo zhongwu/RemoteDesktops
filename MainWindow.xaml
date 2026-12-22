@@ -81,6 +81,23 @@
             <TabItem x:Name="ManagerTab" Header="Connections"/>
         </TabControl>
 
+        <Border x:Name="DockDropIndicator"
+                Grid.Row="0"
+                Background="#283B82F6"
+                BorderBrush="{StaticResource AccentBrush}"
+                BorderThickness="2"
+                CornerRadius="2"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+            <Border Background="{StaticResource AccentBrush}"
+                    CornerRadius="10"
+                    Padding="10,2"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <TextBlock Text="Drop here to dock tab" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+            </Border>
+        </Border>
+
         <Grid x:Name="ContentHost" Grid.Row="1">
                 <!-- Connections manager -->
                 <Grid x:Name="ManagerRoot">
@@ -194,6 +211,7 @@
                                             <Border.ContextMenu>
                                                 <ContextMenu>
                                                     <MenuItem Header="Connect in Tab" Click="ContextConnectTab_Click"/>
+                                                    <MenuItem Header="Connect in New Window" Click="ContextConnectWindow_Click"/>
                                                     <MenuItem Header="Connect Fullscreen" Click="ContextConnectFullscreen_Click"/>
                                                     <Separator/>
                                                     <MenuItem Header="Edit Connection" Click="ContextEdit_Click"/>
@@ -289,6 +307,7 @@
                             <DataGrid.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="Connect in Tab" Click="SelectedConnectTab_Click"/>
+                                    <MenuItem Header="Connect in New Window" Click="SelectedConnectWindow_Click"/>
                                     <MenuItem Header="Connect Fullscreen" Click="SelectedConnectFullscreen_Click"/>
                                     <Separator/>
                                     <MenuItem Header="Edit Connection" Click="SelectedEdit_Click"/>
@@ -327,6 +346,7 @@
                             <ListBox.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="Connect in Tab" Click="SelectedConnectTab_Click"/>
+                                    <MenuItem Header="Connect in New Window" Click="SelectedConnectWindow_Click"/>
                                     <MenuItem Header="Connect Fullscreen" Click="SelectedConnectFullscreen_Click"/>
                                     <Separator/>
                                     <MenuItem Header="Edit Connection" Click="SelectedEdit_Click"/>
@@ -364,7 +384,7 @@
                         <Border Grid.Row="2" Background="#16181E" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="0,1,0,0" Padding="12,6">
                             <DockPanel>
                                 <TextBlock x:Name="StatusBarText" Foreground="{StaticResource TextSecondary}" FontSize="12"/>
-                                <TextBlock DockPanel.Dock="Right" Text="DPAPI Encrypted Storage • F11 Fullscreen • Double-click to Connect"
+                                <TextBlock DockPanel.Dock="Right" Text="DPAPI Encrypted Storage • F11 Fullscreen • Drag tabs to reorder or pop out"
                                            Foreground="{StaticResource TextSecondary}" FontSize="11"/>
                             </DockPanel>
                         </Border>

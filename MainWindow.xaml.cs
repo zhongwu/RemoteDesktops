@@ -16,8 +16,15 @@ public partial class MainWindow : Window
     private AppDataStore _store = new();
     private readonly ObservableCollection<FolderItem> _rootTreeNodes = new();
     private readonly ObservableCollection<ConnectionItem> _filteredConnections = new();
+    private readonly List<SessionWindow> _detachedWindows = new();
+    private readonly Dictionary<ISessionView, (Action Established, Action Fullscreen, Action Close)> _tabHandlers = new();
     private string? _selectedFolderId; // null = All Connections
     private bool _isInitialized;
+
+    // Tab drag/drop state (reorder inside strip, tear off into floating SessionWindow).
+    private TabItem? _dragTab;
+    private System.Windows.Point _dragStartScreenPx;
+    private bool _isDraggingTab;
 
     // Fullscreen state: the main window itself goes fullscreen showing one session, so live sessions
     // are never re-parented (which would break the native RDP control).
@@ -319,7 +326,7 @@ public partial class MainWindow : Window
     /// <param name="fullscreen">
     /// true = open fullscreen, false = open in a tab, null = use the connection's own preference.
     /// </param>
-    private void LaunchConnection(ConnectionItem? item, bool? fullscreen = null)
+    private void LaunchConnection(ConnectionItem? item, bool? fullscreen = null, bool inNewWindow = false)
     {
         if (item == null) return;
 
@@ -384,25 +391,64 @@ public partial class MainWindow : Window
         if (view is RdpSessionView rdpView)
             rdpView.SetGatewayPassword(gatewayPassword);
 
-        // The "last connected" time is only recorded once the session is really established.
-        view.ConnectionEstablished += () =>
+        if (inNewWindow)
         {
-            item.LastConnectedAt = DateTime.UtcNow;
-            SaveData();
-        };
+            var win = CreateDetachedWindow(view);
+            win.Show();
+            view.Connect(password);
+            return;
+        }
 
+        TabItem tab = AttachSessionTab(view, insertIndex: null);
+        view.Connect(password);
+
+        if (fullscreen ?? item.OpenFullscreen)
+            EnterFullscreen(tab);
+    }
+
+    private TabItem AttachSessionTab(ISessionView view, int? insertIndex)
+    {
         var element = (UIElement)view;
         element.Visibility = Visibility.Collapsed;
         ContentHost.Children.Add(element);
 
         var tab = CreateSessionTab(view);
-        WorkspaceTabs.Items.Add(tab);
+        if (insertIndex.HasValue)
+        {
+            int clamped = Math.Clamp(insertIndex.Value, 1, WorkspaceTabs.Items.Count);
+            WorkspaceTabs.Items.Insert(clamped, tab);
+        }
+        else
+        {
+            WorkspaceTabs.Items.Add(tab);
+        }
+
         WorkspaceTabs.SelectedItem = tab; // makes the session visible
+        return tab;
+    }
 
-        view.Connect(password);
+    private SessionWindow CreateDetachedWindow(ISessionView view)
+    {
+        Action onEstablished = () => RecordConnectionEstablished(view.Connection);
+        var window = new SessionWindow(this, view, onEstablished)
+        {
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = null
+        };
 
-        if (fullscreen ?? item.OpenFullscreen)
-            EnterFullscreen(tab);
+        // Cascade slightly relative to the main window when not positioned under the cursor.
+        int offset = (_detachedWindows.Count % 6) * 28;
+        window.Left = Left + 40 + offset;
+        window.Top = Top + 40 + offset;
+
+        _detachedWindows.Add(window);
+        return window;
+    }
+
+    private void RecordConnectionEstablished(ConnectionItem item)
+    {
+        item.LastConnectedAt = DateTime.UtcNow;
+        SaveData();
     }
 
     private TabItem CreateSessionTab(ISessionView sessionView)
@@ -451,10 +497,242 @@ public partial class MainWindow : Window
         headerPanel.Children.Add(closeBtn);
         tab.Header = headerPanel;
 
-        sessionView.FullscreenRequested += () => ToggleFullscreen(tab);
-        sessionView.CloseRequested += () => CloseSessionTab(tab, sessionView);
+        var menu = new System.Windows.Controls.ContextMenu();
+        var popOutItem = new System.Windows.Controls.MenuItem { Header = "Pop Out to New Window" };
+        popOutItem.Click += (_, _) => DetachTabToWindow(tab, cursorScreenPx: null);
+        var fsItem = new System.Windows.Controls.MenuItem { Header = "Toggle Fullscreen (F11)" };
+        fsItem.Click += (_, _) => ToggleFullscreen(tab);
+        var closeItem = new System.Windows.Controls.MenuItem { Header = "Disconnect & Close" };
+        closeItem.Click += (_, _) => CloseSessionTab(tab, sessionView);
+        menu.Items.Add(popOutItem);
+        menu.Items.Add(fsItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(closeItem);
+        tab.ContextMenu = menu;
+
+        tab.PreviewMouseLeftButtonDown += Tab_PreviewMouseLeftButtonDown;
+        tab.PreviewMouseMove += Tab_PreviewMouseMove;
+        tab.PreviewMouseLeftButtonUp += Tab_PreviewMouseLeftButtonUp;
+
+        Action onEstablished = () => RecordConnectionEstablished(sessionView.Connection);
+        Action onFullscreen = () => ToggleFullscreen(tab);
+        Action onClose = () => CloseSessionTab(tab, sessionView);
+
+        sessionView.ConnectionEstablished += onEstablished;
+        sessionView.FullscreenRequested += onFullscreen;
+        sessionView.CloseRequested += onClose;
+        _tabHandlers[sessionView] = (onEstablished, onFullscreen, onClose);
 
         return tab;
+    }
+
+    private void UnsubscribeTabHandlers(ISessionView sessionView)
+    {
+        if (_tabHandlers.Remove(sessionView, out var h))
+        {
+            sessionView.ConnectionEstablished -= h.Established;
+            sessionView.FullscreenRequested -= h.Fullscreen;
+            sessionView.CloseRequested -= h.Close;
+        }
+    }
+
+    private void Tab_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TabItem tab || tab.Tag is not ISessionView) return;
+        if (e.OriginalSource is DependencyObject src && FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(src) != null)
+            return;
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        _dragTab = tab;
+        _dragStartScreenPx = new System.Windows.Point(cursor.X, cursor.Y);
+        _isDraggingTab = false;
+    }
+
+    private void Tab_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_dragTab == null || e.LeftButton != MouseButtonState.Pressed)
+        {
+            _dragTab = null;
+            _isDraggingTab = false;
+            return;
+        }
+
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+
+        if (!_isDraggingTab)
+        {
+            double dx = Math.Abs(cursor.X - _dragStartScreenPx.X);
+            double dy = Math.Abs(cursor.Y - _dragStartScreenPx.Y);
+            if (dx < SystemParameters.MinimumHorizontalDragDistance * dpi.DpiScaleX
+                && dy < SystemParameters.MinimumVerticalDragDistance * dpi.DpiScaleY)
+            {
+                return;
+            }
+            _isDraggingTab = true;
+        }
+
+        TabItem tab = _dragTab;
+        var stripBounds = GetTabStripScreenBounds();
+
+        if (TabDragHelper.ShouldTearOff(
+            cursor.X, cursor.Y,
+            stripBounds.Left, stripBounds.Top, stripBounds.Right, stripBounds.Bottom,
+            threshold: 36.0 * dpi.DpiScaleY))
+        {
+            _dragTab = null;
+            _isDraggingTab = false;
+            tab.ReleaseMouseCapture();
+            DetachTabToWindow(tab, (cursor.X, cursor.Y));
+            return;
+        }
+
+        // Reorder live inside the tab strip (ContentHost is untouched, zero disconnect).
+        int currentIndex = WorkspaceTabs.Items.IndexOf(tab);
+        if (currentIndex < 1) return;
+
+        var bounds = GetSessionTabScreenBounds();
+        int rawIndex = TabDragHelper.ComputeInsertIndex(cursor.X, bounds, pinnedPrefixCount: 1);
+        int targetIndex = rawIndex > currentIndex ? rawIndex - 1 : rawIndex;
+        targetIndex = Math.Clamp(targetIndex, 1, WorkspaceTabs.Items.Count - 1);
+
+        if (targetIndex != currentIndex)
+        {
+            WorkspaceTabs.Items.Remove(tab);
+            WorkspaceTabs.Items.Insert(targetIndex, tab);
+            WorkspaceTabs.SelectedItem = tab;
+        }
+    }
+
+    private void Tab_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _dragTab = null;
+        _isDraggingTab = false;
+    }
+
+    private void DetachTabToWindow(TabItem tab, (int X, int Y)? cursorScreenPx)
+    {
+        if (!WorkspaceTabs.Items.Contains(tab) || tab.Tag is not ISessionView sessionView) return;
+
+        if (ReferenceEquals(_fullscreenTab, tab))
+            ExitFullscreen();
+
+        bool wasSelected = ReferenceEquals(WorkspaceTabs.SelectedItem, tab);
+        UnsubscribeTabHandlers(sessionView);
+
+        WorkspaceTabs.Items.Remove(tab);
+        ContentHost.Children.Remove((UIElement)sessionView);
+
+        if (wasSelected)
+            WorkspaceTabs.SelectedItem = ManagerTab;
+        ShowSelectedTab();
+
+        SessionWindow window;
+        RdpSessionView? rdpToReconnect = null;
+        string? rdpPassword = null;
+
+        if (sessionView is RdpSessionView oldRdp)
+        {
+            RdpHandoffState handoff = oldRdp.DetachForTransfer();
+            var newRdp = new RdpSessionView(oldRdp.Connection);
+            newRdp.AdoptHandoff(handoff);
+            rdpToReconnect = newRdp;
+            rdpPassword = handoff.Password;
+            window = CreateDetachedWindow(newRdp);
+        }
+        else
+        {
+            // VNC transfers completely live with zero disconnect.
+            window = CreateDetachedWindow(sessionView);
+        }
+
+        if (cursorScreenPx.HasValue)
+        {
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            window.Left = cursorScreenPx.Value.X / dpi.DpiScaleX - 180;
+            window.Top = cursorScreenPx.Value.Y / dpi.DpiScaleY - 16;
+        }
+
+        window.Show();
+        rdpToReconnect?.Connect(rdpPassword);
+
+        if (cursorScreenPx.HasValue)
+            window.StartInteractiveDrag();
+    }
+
+    public void DockFromWindow(SessionWindow window, int? dropCursorX)
+    {
+        _detachedWindows.Remove(window);
+        SetDockDropHighlight(false);
+
+        int? insertIndex = null;
+        if (dropCursorX.HasValue)
+        {
+            var bounds = GetSessionTabScreenBounds();
+            insertIndex = TabDragHelper.ComputeInsertIndex(dropCursorX.Value, bounds, pinnedPrefixCount: 1);
+        }
+
+        ISessionView sessionView = window.SessionView;
+        if (sessionView is RdpSessionView oldRdp)
+        {
+            RdpHandoffState handoff = oldRdp.DetachForTransfer();
+            window.DetachSessionViewForDock();
+
+            var newRdp = new RdpSessionView(oldRdp.Connection);
+            newRdp.AdoptHandoff(handoff);
+            AttachSessionTab(newRdp, insertIndex);
+            newRdp.Connect(handoff.Password);
+        }
+        else
+        {
+            window.DetachSessionViewForDock();
+            AttachSessionTab(sessionView, insertIndex);
+        }
+
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    public void UnregisterDetachedWindow(SessionWindow window) => _detachedWindows.Remove(window);
+
+    public bool IsPointInDockZone(int screenX, int screenY)
+    {
+        if (WindowState == WindowState.Minimized || _fullscreenTab != null || !IsVisible)
+            return false;
+
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        var strip = GetTabStripScreenBounds();
+        return TabDragHelper.IsInsideDockZone(
+            screenX, screenY, strip.Left, strip.Top, strip.Right, strip.Bottom, margin: 24.0 * dpi.DpiScaleY);
+    }
+
+    public void UpdateDockDropHighlight(int screenX, int screenY)
+        => SetDockDropHighlight(IsPointInDockZone(screenX, screenY));
+
+    public void SetDockDropHighlight(bool visible)
+        => DockDropIndicator.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private (double Left, double Top, double Right, double Bottom) GetTabStripScreenBounds()
+    {
+        var topLeft = WorkspaceTabs.PointToScreen(new System.Windows.Point(0, 0));
+        var bottomRight = WorkspaceTabs.PointToScreen(new System.Windows.Point(WorkspaceTabs.ActualWidth, WorkspaceTabs.ActualHeight));
+        return (topLeft.X, topLeft.Y, bottomRight.X, bottomRight.Y);
+    }
+
+    private List<(double Left, double Right)> GetSessionTabScreenBounds()
+    {
+        var result = new List<(double Left, double Right)>();
+        for (int i = 1; i < WorkspaceTabs.Items.Count; i++)
+        {
+            if (WorkspaceTabs.Items[i] is TabItem ti && ti.IsLoaded && ti.ActualWidth > 0)
+            {
+                var left = ti.PointToScreen(new System.Windows.Point(0, 0)).X;
+                var right = ti.PointToScreen(new System.Windows.Point(ti.ActualWidth, 0)).X;
+                result.Add((left, right));
+            }
+        }
+        return result;
     }
 
     /// <summary>Shows exactly one workspace: the manager or the selected session. Sessions stay alive when hidden.</summary>
@@ -532,6 +810,7 @@ public partial class MainWindow : Window
             ExitFullscreen();
 
         bool wasSelected = ReferenceEquals(WorkspaceTabs.SelectedItem, tab);
+        UnsubscribeTabHandlers(sessionView);
 
         sessionView.Disconnect();
         sessionView.Dispose();
@@ -579,6 +858,9 @@ public partial class MainWindow : Window
     private void ContextConnectTab_Click(object sender, RoutedEventArgs e)
         => LaunchConnection(GetConnectionFromContextMenu(sender), false);
 
+    private void ContextConnectWindow_Click(object sender, RoutedEventArgs e)
+        => LaunchConnection(GetConnectionFromContextMenu(sender), false, inNewWindow: true);
+
     private void ContextConnectFullscreen_Click(object sender, RoutedEventArgs e)
         => LaunchConnection(GetConnectionFromContextMenu(sender), true);
 
@@ -615,6 +897,9 @@ public partial class MainWindow : Window
 
     private void SelectedConnectTab_Click(object sender, RoutedEventArgs e)
         => LaunchConnection(GetSelectedConnection(), false);
+
+    private void SelectedConnectWindow_Click(object sender, RoutedEventArgs e)
+        => LaunchConnection(GetSelectedConnection(), false, inNewWindow: true);
 
     private void SelectedConnectFullscreen_Click(object sender, RoutedEventArgs e)
         => LaunchConnection(GetSelectedConnection(), true);
@@ -653,10 +938,14 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        foreach (var win in _detachedWindows.ToList())
+            win.Close();
+
         foreach (var tab in WorkspaceTabs.Items.OfType<TabItem>().ToList())
         {
             if (tab.Tag is ISessionView sv)
             {
+                UnsubscribeTabHandlers(sv);
                 sv.Disconnect();
                 sv.Dispose();
             }

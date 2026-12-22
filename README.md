@@ -10,9 +10,10 @@ A dark-themed Windows WPF desktop application (`net10.0-windows`) for organizing
   - Switch between **Thumbnail**, **Table**, and **Compact List** views; your preferred view mode is persisted automatically.
   - Create, edit, rename, and delete connections and folders via toolbar buttons, context menus, or keyboard shortcuts. Deleting a folder moves its connections back to Root.
 
-- **Tabbed & Fullscreen Sessions**
+- **Tabbed, Floating & Fullscreen Sessions**
   - Keep multiple live RDP and VNC sessions open concurrently in tabs. Session controls remain hosted without re-parenting when switching tabs, keeping native RDP sessions intact.
-  - Open sessions in a tab or in borderless fullscreen (`F11` or per-connection **Open fullscreen** preference).
+  - Drag tabs horizontally to reorder live (zero disconnect), or drag a tab out of the tab strip to pop it into a floating window; drag a floating window back onto the main tab strip (or click **Dock**) to re-dock it. **VNC** moves completely live, while **RDP** reconnects seamlessly without re-prompting and hands over any active SSH tunnel.
+  - Right-click connections to **Connect in New Window**, or open sessions in borderless fullscreen (`F11` or per-connection **Open fullscreen** preference).
   - Records each connection's last connected timestamp only once the session is established.
 
 - **Embedded Native RDP** (`Controls/RdpSessionView.xaml.cs`, `Controls/RdpAxHost.cs`, `Services/RdpDisconnectReasons.cs`)
@@ -126,12 +127,14 @@ RemoteDesktops/
 │   ├── RdpDisconnectReasons.cs   # Human-readable RDP extended disconnect reason mapping
 │   ├── SshTunnel.cs              # OpenSSH (ssh.exe) local port-forwarding tunnel manager
 │   ├── StorageService.cs         # Atomic JSON persistence, backups, corruption recovery, normalization
+│   ├── TabDragHelper.cs          # Tab reorder, tear-off, and dock-zone geometry helpers
 │   ├── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client with VeNCrypt TLS
 │   └── VncEncodingDecoder.cs     # Persistent Zlib inflater and Zlib/ZRLE rectangle decoders
 ├── Views/
 │   ├── ConnectionDialog.xaml(.cs)     # Create/edit connection dialog
 │   ├── PasswordPromptDialog.xaml(.cs) # Password prompt when not saved or unavailable
-│   └── RenameDialog.xaml(.cs)         # Rename/create folder or connection dialog
+│   ├── RenameDialog.xaml(.cs)         # Rename/create folder or connection dialog
+│   └── SessionWindow.xaml(.cs)        # Detached floating session window with drag-to-dock bar
 ├── tests/
 │   └── RemoteDesktops.Tests/     # xUnit tests for encryption, storage recovery, and VncClient
 ├── installer/
