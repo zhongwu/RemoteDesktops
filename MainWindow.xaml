@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:RemoteDesktops.Models"
         Title="RemoteDesktops — RDP &amp; VNC Manager"
+        Icon="pack://application:,,,/Assets/app.ico"
         Width="1220" Height="760"
         MinWidth="900" MinHeight="580"
         WindowStartupLocation="CenterScreen"

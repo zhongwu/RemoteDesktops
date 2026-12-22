@@ -9,11 +9,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RemoteDesktops</AssemblyName>
     <RootNamespace>RemoteDesktops</RootNamespace>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- The test and installer projects live inside this folder; keep their files and build output out of the app. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;installer/**;artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="Assets\app.ico" />
     <InternalsVisibleTo Include="RemoteDesktops.Tests" />
   </ItemGroup>
 

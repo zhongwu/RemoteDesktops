@@ -108,6 +108,8 @@ RemoteDesktops/
 ├── MainWindow.xaml(.cs)          # Tabbed workspace, folder tree, views, search/filter, fullscreen
 ├── RemoteDesktops.csproj         # WPF + WinForms (.NET 10) project definition
 ├── RemoteDesktops.slnx           # Solution file (app + tests)
+├── Assets/
+│   └── app.ico                   # Multi-resolution application icon (16–256 px)
 ├── Controls/
 │   ├── ISessionView.cs           # Common interface for embedded session tabs
 │   ├── RdpAxHost.cs              # Native MsTscAx ActiveX host and COM interface

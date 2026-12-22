@@ -10,6 +10,8 @@
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of RemoteDesktops is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon.ico" SourceFile="..\..\Assets\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
     <!-- Install location: C:\Program Files\RemoteDesktops (user can change it in the wizard). -->
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -53,6 +55,7 @@
                   Name="RemoteDesktops"
                   Description="RDP and VNC connection manager"
                   WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon.ico"
                   Advertise="yes" />
       </File>
       <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
