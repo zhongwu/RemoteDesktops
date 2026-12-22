@@ -118,4 +118,67 @@ public class TabDragHelperTests
         Assert.Equal(1020, right.Left, 3);
         Assert.Equal(0, right.Top, 3);
     }
+
+    [Fact]
+    public void ComputeDockDropSlot_with_no_session_tabs_highlights_slot_after_pinned_tab()
+    {
+        var slot = TabDragHelper.ComputeDockDropSlot(
+            cursorX: 500,
+            pinnedEnd: 96,
+            sessionTabBounds: Array.Empty<(double, double)>(),
+            stripWidth: 1000,
+            preferredSlotWidth: 160);
+
+        Assert.Equal(96, slot.Left, 3);
+        Assert.Equal(160, slot.Width, 3);
+    }
+
+    [Fact]
+    public void ComputeDockDropSlot_tracks_before_between_and_after_existing_tabs()
+    {
+        var tabs = new (double, double)[] { (96, 236), (236, 376) };
+
+        var beforeFirst = TabDragHelper.ComputeDockDropSlot(100, 96, tabs, stripWidth: 1000, preferredSlotWidth: 160);
+        Assert.Equal(96, beforeFirst.Left, 3);
+        Assert.Equal(160, beforeFirst.Width, 3);
+
+        var between = TabDragHelper.ComputeDockDropSlot(200, 96, tabs, stripWidth: 1000, preferredSlotWidth: 160);
+        Assert.Equal(236, between.Left, 3);
+        Assert.Equal(160, between.Width, 3);
+
+        var afterLast = TabDragHelper.ComputeDockDropSlot(600, 96, tabs, stripWidth: 1000, preferredSlotWidth: 160);
+        Assert.Equal(376, afterLast.Left, 3);
+        Assert.Equal(160, afterLast.Width, 3);
+    }
+
+    [Fact]
+    public void ComputeDockDropSlot_clamps_within_strip_and_handles_narrow_strips()
+    {
+        // Almost full strip: anchor at 900 would overflow 1000 with width 160 -> clamped to 840.
+        var nearRight = TabDragHelper.ComputeDockDropSlot(
+            cursorX: 980,
+            pinnedEnd: 96,
+            sessionTabBounds: new (double, double)[] { (96, 500), (500, 900) },
+            stripWidth: 1000,
+            preferredSlotWidth: 160);
+
+        Assert.Equal(840, nearRight.Left, 3);
+        Assert.Equal(160, nearRight.Width, 3);
+
+        // Narrow strip smaller than preferredSlotWidth.
+        var narrow = TabDragHelper.ComputeDockDropSlot(
+            cursorX: 100,
+            pinnedEnd: 90,
+            sessionTabBounds: Array.Empty<(double, double)>(),
+            stripWidth: 120,
+            preferredSlotWidth: 160,
+            minSlotWidth: 48);
+
+        Assert.Equal(72, narrow.Left, 3);
+        Assert.Equal(48, narrow.Width, 3);
+
+        // Zero-width strip returns (0, 0).
+        var empty = TabDragHelper.ComputeDockDropSlot(0, 0, Array.Empty<(double, double)>(), stripWidth: 0);
+        Assert.Equal((0, 0), empty);
+    }
 }

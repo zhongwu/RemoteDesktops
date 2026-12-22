@@ -744,22 +744,57 @@ public partial class MainWindow : Window
     }
 
     public void UpdateDockDropHighlight(int screenX, int screenY)
-        => SetDockDropHighlight(IsPointInDockZone(screenX, screenY));
+    {
+        if (!IsPointInDockZone(screenX, screenY))
+        {
+            SetDockDropHighlight(false);
+            return;
+        }
+
+        double cursorLocalX = WorkspaceTabs.PointFromScreen(new System.Windows.Point(screenX, screenY)).X;
+        var (slotLeft, slotWidth) = TabDragHelper.ComputeDockDropSlot(
+            cursorLocalX,
+            GetPinnedTabEndLocalX(),
+            GetSessionTabLocalBounds(),
+            WorkspaceTabs.ActualWidth);
+
+        if (slotWidth <= 0)
+        {
+            SetDockDropHighlight(false);
+            return;
+        }
+
+        DockDropIndicator.Width = slotWidth;
+        DockDropIndicator.Height = Math.Max(28, WorkspaceTabs.ActualHeight);
+        DockDropPopup.HorizontalOffset = slotLeft;
+        DockDropPopup.VerticalOffset = 0;
+        if (!DockDropPopup.IsOpen)
+            DockDropPopup.IsOpen = true;
+    }
 
     public void SetDockDropHighlight(bool visible)
     {
         if (visible && WorkspaceTabs.IsLoaded && WorkspaceTabs.ActualWidth > 0)
         {
-            DockDropIndicator.Width = WorkspaceTabs.ActualWidth;
-            DockDropIndicator.Height = Math.Max(28, WorkspaceTabs.ActualHeight);
-            DockDropPopup.HorizontalOffset = 0;
-            DockDropPopup.VerticalOffset = 0;
-            DockDropPopup.IsOpen = true;
+            var (slotLeft, slotWidth) = TabDragHelper.ComputeDockDropSlot(
+                double.MaxValue,
+                GetPinnedTabEndLocalX(),
+                GetSessionTabLocalBounds(),
+                WorkspaceTabs.ActualWidth);
+
+            if (slotWidth > 0)
+            {
+                DockDropIndicator.Width = slotWidth;
+                DockDropIndicator.Height = Math.Max(28, WorkspaceTabs.ActualHeight);
+                DockDropPopup.HorizontalOffset = slotLeft;
+                DockDropPopup.VerticalOffset = 0;
+                if (!DockDropPopup.IsOpen)
+                    DockDropPopup.IsOpen = true;
+                return;
+            }
         }
-        else
-        {
-            DockDropPopup.IsOpen = false;
-        }
+
+        DockDropPopup.IsOpen = false;
     }
 
     private (double Left, double Top, double Right, double Bottom) GetTabStripScreenBounds()
@@ -779,6 +814,27 @@ public partial class MainWindow : Window
                 var left = ti.PointToScreen(new System.Windows.Point(0, 0)).X;
                 var right = ti.PointToScreen(new System.Windows.Point(ti.ActualWidth, 0)).X;
                 result.Add((left, right));
+            }
+        }
+        return result;
+    }
+
+    private double GetPinnedTabEndLocalX()
+    {
+        if (ManagerTab.IsLoaded && ManagerTab.ActualWidth > 0)
+            return ManagerTab.TranslatePoint(new System.Windows.Point(ManagerTab.ActualWidth, 0), WorkspaceTabs).X;
+        return 0.0;
+    }
+
+    private List<(double Left, double Right)> GetSessionTabLocalBounds()
+    {
+        var result = new List<(double Left, double Right)>();
+        for (int i = 1; i < WorkspaceTabs.Items.Count; i++)
+        {
+            if (WorkspaceTabs.Items[i] is TabItem ti && ti.IsLoaded && ti.ActualWidth > 0)
+            {
+                double left = ti.TranslatePoint(new System.Windows.Point(0, 0), WorkspaceTabs).X;
+                result.Add((left, left + ti.ActualWidth));
             }
         }
         return result;

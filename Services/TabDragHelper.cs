@@ -112,4 +112,45 @@ public static class TabDragHelper
             : 0.5;
         return (cursorX - normalWidth * ratio, cursorY - titleOffset);
     }
+
+    /// <summary>
+    /// Computes the local horizontal drop-slot highlight (Left, Width) inside the tab strip
+    /// for the insertion position corresponding to <paramref name="cursorX"/>.
+    /// </summary>
+    public static (double Left, double Width) ComputeDockDropSlot(
+        double cursorX,
+        double pinnedEnd,
+        IReadOnlyList<(double Left, double Right)> sessionTabBounds,
+        double stripWidth,
+        double preferredSlotWidth = 160.0,
+        double minSlotWidth = 48.0)
+    {
+        if (stripWidth <= 0)
+            return (0, 0);
+
+        double minLeft = Math.Clamp(pinnedEnd, 0, stripWidth);
+        int insertIndex = ComputeInsertIndex(cursorX, sessionTabBounds, pinnedPrefixCount: 1);
+        int sessionInsertOffset = insertIndex - 1;
+
+        double anchorX;
+        if (sessionTabBounds.Count == 0)
+            anchorX = minLeft;
+        else if (sessionInsertOffset <= 0)
+            anchorX = sessionTabBounds[0].Left;
+        else if (sessionInsertOffset < sessionTabBounds.Count)
+            anchorX = sessionTabBounds[sessionInsertOffset].Left;
+        else
+            anchorX = sessionTabBounds[^1].Right;
+
+        anchorX = Math.Clamp(anchorX, minLeft, stripWidth);
+
+        double maxAvailable = Math.Max(0, stripWidth - minLeft);
+        double width = Math.Min(preferredSlotWidth, maxAvailable);
+        if (width < minSlotWidth)
+            width = Math.Min(minSlotWidth, stripWidth);
+
+        double maxLeft = Math.Max(0, stripWidth - width);
+        double left = Math.Clamp(anchorX, Math.Min(minLeft, maxLeft), maxLeft);
+        return (left, width);
+    }
 }

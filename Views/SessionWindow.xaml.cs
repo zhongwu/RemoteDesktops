@@ -169,16 +169,23 @@ public partial class SessionWindow : Window
     }
 
     private void UpdateDockHover(int screenX, int screenY)
-        => SetDockHover(_ownerMain.IsPointInDockZone(screenX, screenY));
+    {
+        if (_ownerMain.IsPointInDockZone(screenX, screenY))
+        {
+            _dockHoverActive = true;
+            _ownerMain.UpdateDockDropHighlight(screenX, screenY);
+        }
+        else
+        {
+            ClearDockHover();
+        }
+    }
 
     private void ClearDockHover()
-        => SetDockHover(false);
-
-    private void SetDockHover(bool active)
     {
-        if (active == _dockHoverActive) return;
-        _dockHoverActive = active;
-        _ownerMain.SetDockDropHighlight(active);
+        if (!_dockHoverActive) return;
+        _dockHoverActive = false;
+        _ownerMain.SetDockDropHighlight(false);
     }
 
     private void ToggleFullscreen()
