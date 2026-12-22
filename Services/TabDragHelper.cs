@@ -54,4 +54,62 @@ public static class TabDragHelper
 
         return pinnedPrefixCount + sessionTabBounds.Count;
     }
+
+    /// <summary>
+    /// Checks whether the cursor is inside the dock zone for the main window, extending upward to
+    /// the window's top edge so dragging over the title bar (including y = 0 when maximized) works.
+    /// </summary>
+    public static bool IsInsideWindowDockZone(
+        double cursorX,
+        double cursorY,
+        double windowTop,
+        double stripLeft,
+        double stripTop,
+        double stripRight,
+        double stripBottom,
+        double horizontalMargin = 24.0,
+        double topMargin = 24.0,
+        double bottomMargin = 36.0)
+    {
+        double topBound = Math.Min(windowTop, stripTop - topMargin);
+        return cursorX >= stripLeft - horizontalMargin
+            && cursorX <= stripRight + horizontalMargin
+            && cursorY >= topBound
+            && cursorY <= stripBottom + bottomMargin;
+    }
+
+    /// <summary>
+    /// Converts a raw insertion index into the final index after removing the dragged item,
+    /// clamping so pinned leading tabs remain untouched.
+    /// </summary>
+    public static int ComputeReorderTargetIndex(
+        int currentIndex,
+        int rawInsertIndex,
+        int totalItemCount,
+        int pinnedPrefixCount = 1)
+    {
+        if (totalItemCount <= pinnedPrefixCount)
+            return pinnedPrefixCount;
+
+        int target = rawInsertIndex > currentIndex ? rawInsertIndex - 1 : rawInsertIndex;
+        return Math.Clamp(target, pinnedPrefixCount, totalItemCount - 1);
+    }
+
+    /// <summary>
+    /// Computes the top-left origin for restoring a maximized window under the cursor while keeping
+    /// the cursor at the same relative horizontal position across the window width.
+    /// </summary>
+    public static (double Left, double Top) ComputeRestoredWindowOrigin(
+        double cursorX,
+        double cursorY,
+        double maximizedLeft,
+        double maximizedWidth,
+        double normalWidth,
+        double titleOffset = 16.0)
+    {
+        double ratio = maximizedWidth > 0
+            ? Math.Clamp((cursorX - maximizedLeft) / maximizedWidth, 0.1, 0.9)
+            : 0.5;
+        return (cursorX - normalWidth * ratio, cursorY - titleOffset);
+    }
 }
