@@ -266,7 +266,8 @@ public partial class VncSessionView : System.Windows.Controls.UserControl, ISess
     {
         _clipboardSubscription?.Dispose();
         _clipboardSubscription = null;
-        CloseTunnel();
+        // Do not close the SSH tunnel here: reparenting a live VncSessionView between MainWindow
+        // and SessionWindow fires Unloaded without ending the session. Disconnect/Dispose clean it up.
     }
 
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
