@@ -5,6 +5,7 @@ Instructions for AI coding agents working in the **RemoteDesktops** repository.
 ## Mandatory Handoff Rule
 
 - **Update `HANDOFF.md` every time you finish a job** (before sending your final reply).
+- **Before creating and pushing a release tag (`v*.*.*`), always update, commit, and push `HANDOFF.md` on `main` first** so the release tag includes the up-to-date handoff state and leaves the working tree clean.
 - Keep it accurate and concise: record what changed, the current branch/HEAD/tag state, verification results (exact commands and pass/fail counts), uncommitted files, and any open items or next steps.
 - Also read `HANDOFF.md` at the start of a new task so you pick up from the latest state.
 
@@ -45,8 +46,8 @@ dotnet test RemoteDesktops.slnx -c Release
 | Models | `Models/AppDataStore.cs`, `Models/ConnectionItem.cs`, `Models/FolderItem.cs`, `Models/ProtocolType.cs` |
 | RDP | `Controls/RdpAxHost.cs`, `Controls/RdpSessionView.xaml(.cs)`, `Services/RdpDisconnectReasons.cs` |
 | VNC | `Services/VncClient.cs`, `Services/VncEncodingDecoder.cs`, `Controls/VncSessionView.xaml(.cs)` |
-| Shared services | `Services/EncryptionService.cs`, `Services/StorageService.cs`, `Services/ClipboardMonitor.cs`, `Services/SshTunnel.cs` |
-| Dialogs | `Views/ConnectionDialog.xaml(.cs)`, `Views/PasswordPromptDialog.xaml(.cs)`, `Views/RenameDialog.xaml(.cs)` |
+| Shared services | `Services/EncryptionService.cs`, `Services/StorageService.cs`, `Services/ClipboardMonitor.cs`, `Services/SshTunnel.cs`, `Services/UpdateChecker.cs` |
+| Dialogs | `Views/AboutDialog.xaml(.cs)`, `Views/ConnectionDialog.xaml(.cs)`, `Views/PasswordPromptDialog.xaml(.cs)`, `Views/RenameDialog.xaml(.cs)` |
 | Tests | `tests/RemoteDesktops.Tests/` (`InternalsVisibleTo` enabled in `RemoteDesktops.csproj`) |
 | Installer & CI/CD | `installer/build-installer.ps1`, `installer/RemoteDesktops.Setup/Package.wxs`, `.github/workflows/ci.yml`, `.github/workflows/release.yml` |
 
@@ -79,4 +80,5 @@ dotnet test RemoteDesktops.slnx -c Release
    - Author/committer name: `Zhong Wu <zwu_98@yahoo.com>`.
    - MSI `ProductVersion` must be numeric `x.y.z` (`major <= 255`, `minor <= 255`, `build <= 65535`).
    - Push only when requested; tags matching `v*.*.*` trigger `.github/workflows/release.yml` automatically.
+   - Always update, commit, and push `HANDOFF.md` on `main` **before** tagging and pushing a `v*.*.*` release.
    - Never edit `Package.wxs` icon path back to a CWD-relative path; keep `$(sys.SOURCEFILEDIR)..\..\Assets\app.ico`.

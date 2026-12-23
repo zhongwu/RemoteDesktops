@@ -5,17 +5,17 @@
 ## Current State
 
 - **Last updated:** 2026-12-23
-- **Branch:** `main` (in sync with `origin/main`; update checker & About dialog committed after `d2e52a7`)
-- **Latest release tag:** `v1.0.1` (pushed to `origin`, points to `d2e52a7`; previous release `v1.0.0` at `acc8852` published cleanly)
+- **Branch:** `main` (in sync with `origin/main`; `AGENTS.md`/`HANDOFF.md` release rule committed after `9ac0f9a`)
+- **Latest release tag:** `v1.0.2` (pushed to `origin`, points to `9ac0f9a`; `v1.0.1` run `51246797780` succeeded in 2m18s; `v1.0.0` at `acc8852` published cleanly)
 - **GitHub:** `https://github.com/zhongwu/RemoteDesktops`
 - **Working tree:** Clean (all changes committed and pushed to `origin/main`)
 
 ## Completed Work
 
 ### Recent Commits (newest first)
-- *(HEAD)* — Add GitHub Release update checker and About dialog
+- `9ac0f9a` — Add GitHub Release update checker and About dialog *(tagged `v1.0.2`)*
   - `Services/UpdateChecker.cs`, `Views/AboutDialog.xaml(.cs)`, silent startup check + toolbar **Update** pill button in `MainWindow`, default `<Version>` (`1.0.1`) in `RemoteDesktops.csproj`, `tests/RemoteDesktops.Tests/UpdateCheckerTests.cs`, and `README.md` update.
-- `d2e52a7` — Upgrade GitHub Actions to Node 24 versions and update HANDOFF.md
+- `d2e52a7` — Upgrade GitHub Actions to Node 24 versions and update HANDOFF.md *(tagged `v1.0.1`)*
   - Upgraded `actions/checkout` (`v4` → `v7`), `actions/setup-dotnet` (`v4` → `v6`), and `actions/upload-artifact` (`v4` → `v7`) in `.github/workflows/ci.yml` and `.github/workflows/release.yml` to clear the Node.js 20 deprecation warning.
   - Cut and pushed tag `v1.0.1` (includes the 3 tab drag/drop & VNC tunnel commits below plus `AGENTS.md`/`HANDOFF.md`).
 - `f12dc97` — Add AGENTS.md and HANDOFF.md
@@ -43,7 +43,8 @@
 - Earlier commits (`3299d0c`, `3722055`, `739a42b`) were rewritten to `Zhong Wu <zwu_98@yahoo.com>` and force-pushed to `origin/main`.
 
 ### Current Job
-- Committed and pushed the GitHub Release update checker and **About** dialog changes to `origin/main`.
+- Updated `AGENTS.md` with the mandatory rule to update, commit, and push `HANDOFF.md` on `main` **before** tagging and pushing any `v*.*.*` release (and added `UpdateChecker.cs` / `AboutDialog.xaml(.cs)` to the architecture table).
+- Previous job: created and pushed annotated tag `v1.0.2` pointing to `9ac0f9a` (`Add GitHub Release update checker and About dialog`); run `51402249331` (`v1.0.2`) was `in_progress`, and `v1.0.1` run `51246797780` completed with `success` (2m18s).
 
 ## Latest Verification
 
@@ -51,12 +52,13 @@
 - `.\installer\build-installer.ps1 -Version 1.0.0 -FrameworkDependent` — **Succeeded: 0 warnings, 0 errors**, produced `artifacts\installer\RemoteDesktops-1.0.0-x64.msi` (360,448 bytes) *(previous run)*.
 - `v1.0.0` **Release** workflow run `51242731766` — **Success** (2m12s, published `2026-12-23T04:01:55Z`):
   - `RemoteDesktops-1.0.0-x64.msi` (62,734,852 bytes), `RemoteDesktops-1.0.0-win-x64-portable.zip` (76,271,619 bytes), `SHA256SUMS.txt` (205 bytes).
+- `v1.0.1` **Release** workflow run `51246797780` — **Success** (2m18s).
+- `v1.0.2` **Release** workflow run `51402249331` — **In progress** (started `2026-12-23T18:05:41Z`, tag verified at `9ac0f9a1db36bb2ce90878e12a8075d27e906b3c`).
 - Upgraded action runtimes verified against GitHub API latest releases: `actions/checkout@v7.0.1`, `actions/setup-dotnet@v6.1.0`, `actions/upload-artifact@v7.0.2`.
 
 ## Open Items / Next Steps
 
-1. Tag and push `v1.0.2` when ready to ship the update checker & About dialog.
-2. Confirm the `v1.0.1` **Release** workflow run `51246797780` succeeded on GitHub Actions (`https://github.com/zhongwu/RemoteDesktops/actions`) with zero Node.js 20 deprecation warnings, and verify assets under Releases (`https://github.com/zhongwu/RemoteDesktops/releases/tag/v1.0.1`).
+1. Confirm the `v1.0.2` **Release** workflow run `51402249331` succeeds on GitHub Actions (`https://github.com/zhongwu/RemoteDesktops/actions`) and assets appear under Releases (`https://github.com/zhongwu/RemoteDesktops/releases/tag/v1.0.2`).
 2. Optional: rewrite author on intervening commits `d754e17`, `1269c0d`, `c7c81cd` from `zhowu <zhong.wu.ext@nokia.com>` to `Zhong Wu <zwu_98@yahoo.com>` if desired (note: requires force-push and moving tags if rewriting history).
 3. Optional future enhancements (not started):
    - VNC Extended Clipboard (UTF-8 / Unicode / emoji) and dynamic `DesktopSize` / `ExtendedDesktopSize` + `Cursor` pseudo-encodings.
