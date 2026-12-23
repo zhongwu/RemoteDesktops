@@ -47,6 +47,9 @@ For development builds, open any successful run under the repository's **Actions
   - Atomic JSON writes (temp file + replace) with an automatic `.bak` backup.
   - Preserves unreadable data files as `connections.corrupt-<timestamp>.json`, restores from backup when available, and normalizes duplicate IDs, invalid values, or folder parent cycles on load.
 
+- **Update Checker & About Dialog** (`Services/UpdateChecker.cs`, `Views/AboutDialog.xaml(.cs)`)
+  - Silently checks GitHub Releases on startup (showing a toolbar **Update** button when a newer version is available) and supports manual checks from the **About** dialog with release notes and a direct `.msi` download link.
+
 ## Requirements
 
 - **OS:** Windows 10 / 11 (x64)
@@ -147,9 +150,11 @@ RemoteDesktops/
 │   ├── SshTunnel.cs              # OpenSSH (ssh.exe) local port-forwarding tunnel manager
 │   ├── StorageService.cs         # Atomic JSON persistence, backups, corruption recovery, normalization
 │   ├── TabDragHelper.cs          # Tab reorder, tear-off, and dock-zone geometry helpers
+│   ├── UpdateChecker.cs          # GitHub Releases update checker
 │   ├── VncClient.cs              # Pure-C# RFB 3.3/3.7/3.8 client with VeNCrypt TLS
 │   └── VncEncodingDecoder.cs     # Persistent Zlib inflater and Zlib/ZRLE rectangle decoders
 ├── Views/
+│   ├── AboutDialog.xaml(.cs)          # About dialog with GitHub Release update checker
 │   ├── ConnectionDialog.xaml(.cs)     # Create/edit connection dialog
 │   ├── PasswordPromptDialog.xaml(.cs) # Password prompt when not saved or unavailable
 │   ├── RenameDialog.xaml(.cs)         # Rename/create folder or connection dialog

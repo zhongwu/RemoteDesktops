@@ -197,6 +197,12 @@
                                     <Button x:Name="ThumbViewBtn" Content="Thumbnails" Style="{StaticResource DarkButton}" Margin="0,0,4,0" Click="SetThumbView_Click"/>
                                     <Button x:Name="TableViewBtn" Content="Table" Style="{StaticResource DarkButton}" Margin="0,0,4,0" Click="SetTableView_Click"/>
                                     <Button x:Name="ListViewBtn" Content="List" Style="{StaticResource DarkButton}" Click="SetListView_Click"/>
+                                    <Button x:Name="UpdateAvailableBtn" Content="Update Available" Style="{StaticResource AccentButton}"
+                                            Margin="10,0,0,0" Visibility="Collapsed" Click="About_Click"
+                                            ToolTip="A newer version is available on GitHub Releases"/>
+                                    <Button x:Name="AboutBtn" Content="About" Style="{StaticResource DarkButton}"
+                                            Margin="6,0,0,0" Click="About_Click"
+                                            ToolTip="About RemoteDesktops &amp; Check for Updates"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>

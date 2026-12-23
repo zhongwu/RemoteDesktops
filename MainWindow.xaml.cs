@@ -21,6 +21,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<ISessionView, (Action Established, Action Fullscreen, Action Close)> _tabHandlers = new();
     private string? _selectedFolderId; // null = All Connections
     private bool _isInitialized;
+    private UpdateCheckResult? _latestUpdateResult;
+    private readonly CancellationTokenSource _startupUpdateCts = new();
 
     // Tab drag/drop state (reorder inside strip, tear off into floating SessionWindow).
     private TabItem? _dragTab;
@@ -58,6 +60,8 @@ public partial class MainWindow : Window
                 System.Windows.MessageBox.Show(this, warning, "RemoteDesktops",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+
+            _ = CheckForUpdatesOnStartupAsync();
         };
     }
 
@@ -941,6 +945,40 @@ public partial class MainWindow : Window
     private void SetTableView_Click(object sender, RoutedEventArgs e) => ApplyViewMode(ViewMode.Table);
     private void SetListView_Click(object sender, RoutedEventArgs e) => ApplyViewMode(ViewMode.CompactList);
 
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new AboutDialog(_latestUpdateResult, OnUpdateCheckResult) { Owner = this };
+        dlg.ShowDialog();
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        try
+        {
+            UpdateCheckResult result = await UpdateChecker.CheckForUpdatesAsync(_startupUpdateCts.Token);
+            if (_startupUpdateCts.IsCancellationRequested) return;
+            OnUpdateCheckResult(result);
+        }
+        catch
+        {
+            // Keep startup update check silent when offline or rate-limited.
+        }
+    }
+
+    private void OnUpdateCheckResult(UpdateCheckResult result)
+    {
+        _latestUpdateResult = result;
+        if (result.IsUpdateAvailable)
+        {
+            UpdateAvailableBtn.Content = $"Update {result.LatestTag}";
+            UpdateAvailableBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpdateAvailableBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void Card_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2 && sender is FrameworkElement fe && fe.DataContext is ConnectionItem item)
@@ -1043,6 +1081,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        try { _startupUpdateCts.Cancel(); } catch { }
+        _startupUpdateCts.Dispose();
         SetDockDropHighlight(false);
 
         foreach (var win in _detachedWindows.ToList())

@@ -9,6 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>RemoteDesktops</AssemblyName>
     <RootNamespace>RemoteDesktops</RootNamespace>
+    <Version Condition="'$(Version)' == ''">1.0.1</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- The test and installer projects live inside this folder; keep their files and build output out of the app. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;installer/**;artifacts/**</DefaultItemExcludes>
